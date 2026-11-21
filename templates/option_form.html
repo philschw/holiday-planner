@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Add option' if new else 'Edit option' }}{% endblock %}
+{% block topnav %}
+  <nav><a href="{{ url_for('item_view', item_id=item.id) }}">← {{ item.title }}</a></nav>
+{% endblock %}
+{% macro cat_select(name, selected) %}
+  <select name="{{ name }}">
+    {% for c in CATEGORIES %}<option value="{{ c }}" {{ 'selected' if selected == c }}>{{ c }}</option>{% endfor %}
+  </select>
+{% endmacro %}
+{% block content %}
+<p class="kicker">{{ item.title }}</p>
+<h1>{{ 'Add option' if new else 'Edit option' }}</h1>
+<form method="post" class="form" id="option-form">
+  <label>Name <input name="label" required value="{{ option.label or '' }}" placeholder="Hotel A, Ferry, Drive via mainland"></label>
+  <div class="cols">
+    <label>Category {{ cat_select('category', option.category) }}</label>
+    <label>Cost ({{ trip.currency }}) <input name="amount" inputmode="decimal" value="{{ option.amount or '' }}" placeholder="0" class="amt"></label>
+  </div>
+
+  <fieldset>
+    <legend>Extra costs carried by this option</legend>
+    <p class="small muted">For example fuel, tolls or an extra hotel night that only apply if you pick this option.</p>
+    <div class="sublines">
+      {% for s in option.sublines or [] %}
+        <div class="subrow">
+          <input name="label_{{ s.id }}" value="{{ s.label }}" aria-label="What">
+          {{ cat_select('cat_' ~ s.id, s.category) }}
+          <input name="amount_{{ s.id }}" value="{{ s.amount_cents|money }}" inputmode="decimal" class="amt" aria-label="Amount">
+          <label class="check small"><input type="checkbox" name="del_{{ s.id }}" value="1"> remove</label>
+        </div>
+      {% endfor %}
+      {% for _ in range(1 if option.sublines else 2) %}
+        <div class="subrow new">
+          <input name="sub_label" placeholder="e.g. Tolls" aria-label="What">
+          {{ cat_select('sub_category', 'other') }}
+          <input name="sub_amount" placeholder="0" inputmode="decimal" class="amt" aria-label="Amount">
+        </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn small" id="add-subline">+ another line</button>
+  </fieldset>
+
+  <p class="live-total">Option total: <strong>{{ trip.currency }} <span id="option-total">–</span></strong></p>
+
+  <label>Booking link (optional) <input name="link" type="url" value="{{ option.link or '' }}" placeholder="https://"></label>
+  <label>Notes <textarea name="notes" rows="2">{{ option.notes or '' }}</textarea></label>
+  {% if not option.chosen %}
+    <label class="check"><input type="checkbox" name="choose" value="1" {{ 'checked' if new and not item.options }}> Make this the chosen option</label>
+  {% endif %}
+  <div class="actions">
+    <button class="btn primary">Save</button>
+    <a class="btn" href="{{ url_for('item_view', item_id=item.id) }}">Cancel</a>
+  </div>
+</form>
+{% if not new %}
+  <hr>
+  <form method="post" action="{{ url_for('option_delete', option_id=option.id) }}" data-confirm="Remove option {{ option.label }}?">
+    <button class="btn danger">Remove this option</button>
+  </form>
+{% endif %}
+{% endblock %}

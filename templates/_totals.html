@@ -1,0 +1,28 @@
+{# Total versus budget card. Expects `trip`. #}
+{% set over = trip.remaining_cents < 0 %}
+<section class="totals {{ 'over' if over }}">
+  <div class="total-main">
+    <span class="label">Total</span>
+    <span class="amount">{{ trip.currency }} {{ trip.total_cents|money }}</span>
+  </div>
+  {% if trip.budget_cents %}
+    <div class="bar" role="progressbar" aria-valuenow="{{ trip.used_pct }}" aria-valuemin="0" aria-valuemax="100">
+      <span class="firm" style="width: {{ [100 * trip.firm_cents / [trip.budget_cents, trip.total_cents]|max, 100]|min }}%"></span>
+      <span class="est" style="width: {{ [100 * trip.estimated_cents / [trip.budget_cents, trip.total_cents]|max, 100]|min }}%"></span>
+    </div>
+    <div class="total-row">
+      <span>Budget {{ trip.budget_cents|money }}</span>
+      {% if over %}
+        <strong>{{ (-trip.remaining_cents)|money }} over budget</strong>
+      {% else %}
+        <strong>{{ trip.remaining_cents|money }} left</strong>
+      {% endif %}
+    </div>
+  {% endif %}
+  {% if trip.estimated_cents %}
+    <div class="total-row muted">
+      <span><i class="dot est"></i> Estimated (placeholders) {{ trip.estimated_cents|money }}</span>
+      <span><i class="dot firm"></i> Planned {{ trip.firm_cents|money }}</span>
+    </div>
+  {% endif %}
+</section>

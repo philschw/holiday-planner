@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ trip.name }} summary{% endblock %}
+{% block topnav %}
+  <nav class="no-print"><a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a></nav>
+{% endblock %}
+{% block content %}
+<h1>{{ trip.name }}: budget summary</h1>
+<p class="muted small">{% if trip.start_date %}From {{ trip.start_date }} · {% endif %}{% if trip.nights %}{{ trip.nights|nights }} · {% endif %}Amounts in {{ trip.currency }} · printed {{ printed }}</p>
+
+{% include "_totals.html" %}
+
+<h2>By category</h2>
+<table class="table">
+  <thead><tr><th>Category</th><th class="num">Amount</th><th class="num">Share</th></tr></thead>
+  <tbody>
+    {% for cat, cents in trip.by_category.items()|sort(attribute='1', reverse=true) %}
+      <tr>
+        <td>{{ cat|capitalize }}</td>
+        <td class="num">{{ cents|money }}</td>
+        <td class="num">{{ (100 * cents / trip.total_cents)|round|int if trip.total_cents else 0 }}%</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+  <tfoot><tr><th>Total</th><th class="num">{{ trip.total_cents|money }}</th><th></th></tr></tfoot>
+</table>
+
+<h2>By stop and leg</h2>
+<table class="table">
+  <thead><tr><th>#</th><th>Item</th><th>Chosen option</th><th class="num">Amount</th></tr></thead>
+  <tbody>
+    {% for item in trip['items'] %}
+      <tr class="{{ 'est-row' if item.is_placeholder }}">
+        <td>{{ loop.index }}</td>
+        <td>{{ item.title }}{% if item.kind == 'stop' and item.nights %} <span class="muted small">({{ item.nights|nights }})</span>{% endif %}
+          {% if item.is_placeholder %}<span class="badge">estimate</span>{% endif %}</td>
+        <td>{{ item.chosen.label if item.chosen else '–' }}
+          {% if item.chosen and item.chosen.sublines %}
+            <div class="small muted">{{ item.chosen.amount_cents|money }} {{ item.chosen.category }}{% for s in item.chosen.sublines %} + {{ s.amount_cents|money }} {{ s.label }}{% endfor %}</div>
+          {% endif %}
+        </td>
+        <td class="num">{{ item.total_cents|money }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+  <tfoot>
+    {% if trip.estimated_cents %}
+      <tr><td></td><td colspan="2">of which estimated (placeholders)</td><td class="num">{{ trip.estimated_cents|money }}</td></tr>
+    {% endif %}
+    <tr><th></th><th colspan="2">Total</th><th class="num">{{ trip.total_cents|money }}</th></tr>
+    {% if trip.budget_cents %}
+      <tr><td></td><td colspan="2">Budget</td><td class="num">{{ trip.budget_cents|money }}</td></tr>
+      <tr><th></th><th colspan="2">{{ 'Over budget' if trip.remaining_cents < 0 else 'Left' }}</th><th class="num">{{ trip.remaining_cents|abs|money }}</th></tr>
+    {% endif %}
+  </tfoot>
+</table>
+
+<div class="actions no-print">
+  <button class="btn primary" onclick="window.print()">Print or save as PDF</button>
+  <a class="btn" href="{{ url_for('trip_export', trip_id=trip.id) }}">Download CSV</a>
+</div>
+{% endblock %}

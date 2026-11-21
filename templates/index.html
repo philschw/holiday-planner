@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Trips</h1>
+{% for trip in trips %}
+  <a class="card trip-card" href="{{ url_for('trip_view', trip_id=trip.id) }}">
+    <div class="row">
+      <strong>{{ trip.name }}</strong>
+      <span class="{{ 'neg' if trip.remaining_cents < 0 }}">{{ trip.currency }} {{ trip.total_cents|money }}</span>
+    </div>
+    <div class="row muted small">
+      <span>{{ trip['items']|length }} stops and legs{% if trip.nights %}, {{ trip.nights|nights }}{% endif %}</span>
+      <span>{% if trip.budget_cents %}budget {{ trip.budget_cents|money }}{% endif %}</span>
+    </div>
+  </a>
+{% else %}
+  <p class="muted">No trips yet.</p>
+{% endfor %}
+<p><a class="btn primary" href="{{ url_for('trip_new') }}">+ New trip</a></p>
+{% endblock %}

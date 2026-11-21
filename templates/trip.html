@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ trip.name }}{% endblock %}
+{% block topnav %}
+  <nav>
+    <a href="{{ url_for('trip_summary', trip_id=trip.id) }}">Summary</a>
+    <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Edit trip</a>
+  </nav>
+{% endblock %}
+{% block content %}
+<h1>{{ trip.name }}</h1>
+<p class="muted small">
+  {% if trip.start_date %}From {{ trip.start_date }} · {% endif %}{{ trip['items']|length }} stops and legs{% if trip.nights %} · {{ trip.nights|nights }}{% endif %}
+</p>
+{% include "_totals.html" %}
+
+<ol class="timeline">
+  {% for item in trip['items'] %}
+    <li id="item-{{ item.id }}" class="tl-item {{ item.kind }} {{ 'placeholder' if item.is_placeholder }}">
+      <a class="tl-body" href="{{ url_for('item_view', item_id=item.id) }}">
+        <div class="row">
+          <strong>{{ item.title }}</strong>
+          <span class="amount">{{ item.total_cents|money }}</span>
+        </div>
+        <div class="row muted small">
+          <span>
+            {% if item.kind == 'stop' and item.nights %}{{ item.nights|nights }} · {% endif %}
+            {% if item.chosen %}{{ item.chosen.label }}{% else %}<em>no option yet</em>{% endif %}
+            {% if item.options|length > 1 %}<span class="pill">{{ item.options|length }} options</span>{% endif %}
+          </span>
+          {% if item.is_placeholder %}<span class="badge">estimate</span>{% endif %}
+        </div>
+      </a>
+      <div class="mover">
+        <form method="post" action="{{ url_for('item_move', item_id=item.id, direction='up') }}">
+          <button class="icon" title="Move up" {{ 'disabled' if loop.first }}>▲</button>
+        </form>
+        <form method="post" action="{{ url_for('item_move', item_id=item.id, direction='down') }}">
+          <button class="icon" title="Move down" {{ 'disabled' if loop.last }}>▼</button>
+        </form>
+      </div>
+    </li>
+  {% else %}
+    <li class="muted">Nothing planned yet. Add the first leg or stop.</li>
+  {% endfor %}
+</ol>
+
+<div class="actions sticky-bottom">
+  <a class="btn primary" href="{{ url_for('item_new', trip_id=trip.id, kind='stop') }}">+ Stop</a>
+  <a class="btn primary" href="{{ url_for('item_new', trip_id=trip.id, kind='leg') }}">+ Leg</a>
+  <a class="btn" href="{{ url_for('trip_summary', trip_id=trip.id) }}">Summary</a>
+</div>
+{% if trip.notes %}<p class="notes">{{ trip.notes }}</p>{% endif %}
+{% endblock %}

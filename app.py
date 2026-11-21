@@ -1,0 +1,652 @@
+"""Holiday budget planner: a small Flask app for planning a trip budget.
+
+A trip is an ordered list of items (stops and legs). Each item has options,
+exactly one of which is chosen, and an option can carry extra sub-lines
+(fuel, tolls, an extra hotel night). The trip total is the sum of the chosen
+options including their sub-lines.
+
+Configuration (environment variables):
+  DB_PATH         SQLite file (default: ./data/planner.db)
+  BACKUP_KEEP     number of rolling backups to keep (default 30)
+  BACKUP_MINUTES  minimum minutes between backups (default 60)
+  APP_USER, APP_PASSWORD   optional shared login (HTTP basic auth)
+  SEED_STARTER    set to 0 to start with an empty database
+"""
+
+import csv
+import hmac
+import io
+import os
+import re
+import secrets
+import sqlite3
+import time
+from datetime import datetime
+from pathlib import Path
+
+from flask import (
+    Flask, Response, abort, current_app, flash, g, redirect, render_template,
+    request, url_for,
+)
+
+import seed
+
+BASE_DIR = Path(__file__).resolve().parent
+
+CATEGORIES = ["lodging", "food", "activities", "fuel", "tolls", "ferry", "parking", "other"]
+CURRENCIES = ["CHF", "EUR"]
+
+
+# ---------------------------------------------------------------- database
+
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect(current_app.config["DB_PATH"], timeout=10)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+def close_db(_exc=None):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_db(seed_starter=True):
+    """Create missing tables; add the starter trip the first time only."""
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")  # serialise first start across gunicorn workers
+    try:
+        for statement in (BASE_DIR / "schema.sql").read_text().split(";"):
+            if statement.strip():
+                db.execute(statement)
+        already_seeded = db.execute("SELECT 1 FROM meta WHERE key = 'seeded'").fetchone()
+        has_trips = db.execute("SELECT 1 FROM trip LIMIT 1").fetchone()
+        if seed_starter and not already_seeded and not has_trips:
+            seed.insert_trip(db)
+        db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('seeded', '1')")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def maybe_backup():
+    """Rolling backup of the database, at most once per BACKUP_MINUTES.
+
+    Uses SQLite's online backup API into a temp file, then an atomic rename,
+    so a backup is never half written and never catches a half-done change.
+    """
+    db_path = Path(current_app.config["DB_PATH"])
+    if not db_path.exists():
+        return
+    backup_dir = db_path.parent / "backups"
+    backup_dir.mkdir(exist_ok=True)
+    existing = sorted(backup_dir.glob(f"{db_path.stem}-*.db"))
+    interval = current_app.config["BACKUP_MINUTES"] * 60
+    if existing and time.time() - existing[-1].stat().st_mtime < interval:
+        return
+    target = backup_dir / f"{db_path.stem}-{datetime.now():%Y%m%d-%H%M%S}.db"
+    tmp = target.with_suffix(".tmp")
+    src = sqlite3.connect(db_path, timeout=10)
+    dst = sqlite3.connect(tmp)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    os.replace(tmp, target)
+    existing = sorted(backup_dir.glob(f"{db_path.stem}-*.db"))
+    for old in existing[: -current_app.config["BACKUP_KEEP"]]:
+        old.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------- helpers
+
+def parse_amount(text):
+    """Parse '1200', "1'200.50", '1 200,50' or '45,5' into integer cents."""
+    s = (text or "").strip().replace("'", "").replace("’", "").replace(" ", "")
+    s = re.sub(r"^(CHF|EUR|€)", "", s, flags=re.I)
+    if not s:
+        return 0
+    if "," in s and "." not in s and re.search(r",\d{1,2}$", s):
+        s = s.replace(",", ".")
+    s = s.replace(",", "")
+    try:
+        value = float(s)
+    except ValueError:
+        raise ValueError(f"'{text}' is not a valid amount")
+    if value < 0:
+        raise ValueError("Amounts can't be negative")
+    return round(value * 100)
+
+
+def parse_nights(text):
+    s = (text or "").strip().replace(",", ".")
+    if not s:
+        return None
+    try:
+        value = float(s)
+    except ValueError:
+        raise ValueError(f"'{text}' is not a valid number of nights")
+    return int(value) if value.is_integer() else value
+
+
+def money(cents, signed=False):
+    """Format cents Swiss style: 2'500 or 1'234.50."""
+    cents = cents or 0
+    sign = ""
+    if signed:
+        sign = "+" if cents > 0 else ("−" if cents < 0 else "±")
+    elif cents < 0:
+        sign = "−"
+    value = abs(cents) / 100
+    text = f"{value:,.0f}" if abs(cents) % 100 == 0 else f"{value:,.2f}"
+    return sign + text.replace(",", "'")
+
+
+def fmt_nights(n):
+    if n is None:
+        return ""
+    n = int(n) if float(n).is_integer() else n
+    return f"{n} night" + ("" if n == 1 else "s")
+
+
+def form_text(name, default=""):
+    return (request.form.get(name) or default).strip()
+
+
+def form_category(name="category"):
+    value = request.form.get(name, "other")
+    return value if value in CATEGORIES else "other"
+
+
+def row_or_404(sql, args):
+    row = get_db().execute(sql, args).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+def load_trip(trip_id):
+    """Load a trip with its items, options and sub-lines, plus all totals."""
+    db = get_db()
+    trip = dict(row_or_404("SELECT * FROM trip WHERE id = ?", (trip_id,)))
+    items = [dict(r) for r in db.execute(
+        "SELECT * FROM item WHERE trip_id = ? ORDER BY position, id", (trip_id,))]
+    options = [dict(r) for r in db.execute(
+        "SELECT o.* FROM option o JOIN item i ON i.id = o.item_id"
+        " WHERE i.trip_id = ? ORDER BY o.id", (trip_id,))]
+    sublines = [dict(r) for r in db.execute(
+        "SELECT s.* FROM subline s JOIN option o ON o.id = s.option_id"
+        " JOIN item i ON i.id = o.item_id WHERE i.trip_id = ? ORDER BY s.id", (trip_id,))]
+
+    subs_by_option = {}
+    for s in sublines:
+        subs_by_option.setdefault(s["option_id"], []).append(s)
+    opts_by_item = {}
+    for o in options:
+        o["sublines"] = subs_by_option.get(o["id"], [])
+        o["total_cents"] = o["amount_cents"] + sum(s["amount_cents"] for s in o["sublines"])
+        opts_by_item.setdefault(o["item_id"], []).append(o)
+
+    by_category = {c: 0 for c in CATEGORIES}
+    total = estimated = nights = 0
+    for item in items:
+        item["options"] = opts_by_item.get(item["id"], [])
+        item["chosen"] = next((o for o in item["options"] if o["chosen"]), None)
+        item["total_cents"] = item["chosen"]["total_cents"] if item["chosen"] else 0
+        total += item["total_cents"]
+        if item["is_placeholder"]:
+            estimated += item["total_cents"]
+        if item["kind"] == "stop" and item["nights"]:
+            nights += item["nights"]
+        if item["chosen"]:
+            by_category[item["chosen"]["category"]] += item["chosen"]["amount_cents"]
+            for s in item["chosen"]["sublines"]:
+                by_category[s["category"]] += s["amount_cents"]
+        for o in item["options"]:
+            o["diff_cents"] = o["total_cents"] - item["total_cents"]
+
+    for item in items:
+        for o in item["options"]:
+            o["trip_total_if_chosen"] = total + o["diff_cents"]
+
+    trip.update(
+        items=items,
+        total_cents=total,
+        estimated_cents=estimated,
+        firm_cents=total - estimated,
+        remaining_cents=trip["budget_cents"] - total,
+        by_category={c: v for c, v in by_category.items() if v},
+        nights=nights,
+        used_pct=round(100 * total / trip["budget_cents"]) if trip["budget_cents"] else None,
+    )
+    return trip
+
+
+def renumber(trip_id):
+    db = get_db()
+    ids = [r["id"] for r in db.execute(
+        "SELECT id FROM item WHERE trip_id = ? ORDER BY position, id", (trip_id,))]
+    for pos, item_id in enumerate(ids, start=1):
+        db.execute("UPDATE item SET position = ? WHERE id = ?", (pos, item_id))
+
+
+def choose_option(item_id, option_id):
+    get_db().execute(
+        "UPDATE option SET chosen = (id = ?) WHERE item_id = ?", (option_id, item_id))
+
+
+def item_trip_id(item_id):
+    return row_or_404("SELECT trip_id FROM item WHERE id = ?", (item_id,))["trip_id"]
+
+
+def option_row(option_id):
+    return row_or_404(
+        "SELECT o.*, i.trip_id FROM option o JOIN item i ON i.id = o.item_id WHERE o.id = ?",
+        (option_id,))
+
+
+def copy_trip(trip_id, new_name):
+    data = load_trip(trip_id)
+    copy = {
+        "name": new_name,
+        "currency": data["currency"],
+        "budget": data["budget_cents"] / 100,
+        "start_date": None,
+        "notes": data["notes"],
+        "items": [
+            (i["kind"], i["title"], i["nights"], bool(i["is_placeholder"]), i["notes"], [
+                (o["label"], o["category"], o["amount_cents"] / 100, bool(o["chosen"]), o["notes"],
+                 [(s["label"], s["category"], s["amount_cents"] / 100) for s in o["sublines"]])
+                for o in i["options"]
+            ])
+            for i in data["items"]
+        ],
+    }
+    db = get_db()
+    new_id = seed.insert_trip(db, copy)
+    # keep links too, insert_trip doesn't know about them
+    old_links = [o["link"] for i in data["items"] for o in i["options"]]
+    new_ids = [r["id"] for r in db.execute(
+        "SELECT o.id FROM option o JOIN item i ON i.id = o.item_id"
+        " WHERE i.trip_id = ? ORDER BY i.position, o.id", (new_id,))]
+    for oid, link in zip(new_ids, old_links):
+        db.execute("UPDATE option SET link = ? WHERE id = ?", (link, oid))
+    return new_id
+
+
+# ---------------------------------------------------------------- app
+
+def create_app(test_config=None):
+    app = Flask(__name__)
+    db_path = os.environ.get("DB_PATH", str(BASE_DIR / "data" / "planner.db"))
+    app.config.update(
+        DB_PATH=db_path,
+        BACKUP_KEEP=int(os.environ.get("BACKUP_KEEP", "30")),
+        BACKUP_MINUTES=float(os.environ.get("BACKUP_MINUTES", "60")),
+        APP_USER=os.environ.get("APP_USER", ""),
+        APP_PASSWORD=os.environ.get("APP_PASSWORD", ""),
+        SEED_STARTER=os.environ.get("SEED_STARTER", "1") != "0",
+    )
+    if test_config:
+        app.config.update(test_config)
+
+    Path(app.config["DB_PATH"]).parent.mkdir(parents=True, exist_ok=True)
+    if not app.config.get("SECRET_KEY"):
+        # Shared by all gunicorn workers so flash messages survive between them.
+        key_file = Path(app.config["DB_PATH"]).parent / "secret_key"
+        if not key_file.exists():
+            tmp = key_file.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(secrets.token_hex(32))
+            os.replace(tmp, key_file)
+        app.config["SECRET_KEY"] = key_file.read_text().strip()
+
+    app.teardown_appcontext(close_db)
+    app.jinja_env.filters["money"] = money
+    app.jinja_env.filters["nights"] = fmt_nights
+
+    @app.context_processor
+    def globals_():
+        return {"CATEGORIES": CATEGORIES, "CURRENCIES": CURRENCIES}
+
+    with app.app_context():
+        init_db(seed_starter=app.config["SEED_STARTER"])
+
+    @app.before_request
+    def guard():
+        if request.endpoint in ("healthz", "static"):
+            return None
+        user, password = app.config["APP_USER"], app.config["APP_PASSWORD"]
+        if user and password:
+            auth = request.authorization
+            ok = (auth is not None
+                  and hmac.compare_digest(auth.username or "", user)
+                  and hmac.compare_digest(auth.password or "", password))
+            if not ok:
+                return Response("Login required", 401,
+                                {"WWW-Authenticate": 'Basic realm="Holiday planner"'})
+        if request.method == "POST":
+            maybe_backup()
+        return None
+
+    # ------------------------------------------------------------ trips
+
+    @app.get("/healthz")
+    def healthz():
+        get_db().execute("SELECT 1")
+        return "ok"
+
+    @app.get("/")
+    def index():
+        trips = [load_trip(r["id"]) for r in get_db().execute(
+            "SELECT id FROM trip ORDER BY COALESCE(start_date, created_at) DESC, id DESC")]
+        return render_template("index.html", trips=trips)
+
+    @app.route("/trip/new", methods=["GET", "POST"])
+    def trip_new():
+        if request.method == "POST":
+            try:
+                values = trip_form_values()
+            except ValueError as e:
+                flash(str(e), "error")
+                return render_template("trip_form.html", trip=request.form, new=True)
+            db = get_db()
+            trip_id = db.execute(
+                "INSERT INTO trip (name, currency, budget_cents, start_date, notes) VALUES (?, ?, ?, ?, ?)",
+                values).lastrowid
+            db.commit()
+            flash("Trip created. Add the first stop or leg.")
+            return redirect(url_for("trip_view", trip_id=trip_id))
+        return render_template("trip_form.html", trip={"currency": "CHF"}, new=True)
+
+    def trip_form_values():
+        name = form_text("name")
+        if not name:
+            raise ValueError("Please give the trip a name")
+        currency = request.form.get("currency", "CHF")
+        if currency not in CURRENCIES:
+            currency = "CHF"
+        return (name, currency, parse_amount(request.form.get("budget")),
+                form_text("start_date") or None, form_text("notes"))
+
+    @app.get("/trip/<int:trip_id>")
+    def trip_view(trip_id):
+        return render_template("trip.html", trip=load_trip(trip_id))
+
+    @app.route("/trip/<int:trip_id>/edit", methods=["GET", "POST"])
+    def trip_edit(trip_id):
+        trip = dict(row_or_404("SELECT * FROM trip WHERE id = ?", (trip_id,)))
+        if request.method == "POST":
+            try:
+                values = trip_form_values()
+            except ValueError as e:
+                flash(str(e), "error")
+                return render_template("trip_form.html", trip={**trip, **request.form}, new=False)
+            db = get_db()
+            db.execute(
+                "UPDATE trip SET name = ?, currency = ?, budget_cents = ?, start_date = ?, notes = ?"
+                " WHERE id = ?", (*values, trip_id))
+            db.commit()
+            return redirect(url_for("trip_view", trip_id=trip_id))
+        trip["budget"] = money(trip["budget_cents"])
+        return render_template("trip_form.html", trip=trip, new=False)
+
+    @app.post("/trip/<int:trip_id>/delete")
+    def trip_delete(trip_id):
+        row_or_404("SELECT id FROM trip WHERE id = ?", (trip_id,))
+        db = get_db()
+        db.execute("DELETE FROM trip WHERE id = ?", (trip_id,))
+        db.commit()
+        flash("Trip deleted.")
+        return redirect(url_for("index"))
+
+    @app.post("/trip/<int:trip_id>/copy")
+    def trip_copy(trip_id):
+        name = row_or_404("SELECT name FROM trip WHERE id = ?", (trip_id,))["name"]
+        new_id = copy_trip(trip_id, f"{name} (copy)")
+        get_db().commit()
+        flash("Trip copied. Rename it under Edit trip.")
+        return redirect(url_for("trip_view", trip_id=new_id))
+
+    @app.get("/trip/<int:trip_id>/summary")
+    def trip_summary(trip_id):
+        return render_template("summary.html", trip=load_trip(trip_id),
+                               printed=datetime.now().strftime("%d.%m.%Y %H:%M"))
+
+    @app.get("/trip/<int:trip_id>/export.csv")
+    def trip_export(trip_id):
+        trip = load_trip(trip_id)
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(["#", "type", "item", "nights", "estimated", "option", "line",
+                    "category", f"amount ({trip['currency']})"])
+        for n, item in enumerate(trip["items"], start=1):
+            o = item["chosen"]
+            base = [n, item["kind"], item["title"], item["nights"] or "",
+                    "yes" if item["is_placeholder"] else ""]
+            if not o:
+                w.writerow(base + ["(no option)", "", "", "0.00"])
+                continue
+            w.writerow(base + [o["label"], o["label"], o["category"], f"{o['amount_cents'] / 100:.2f}"])
+            for s in o["sublines"]:
+                w.writerow(base + [o["label"], s["label"], s["category"], f"{s['amount_cents'] / 100:.2f}"])
+        w.writerow([])
+        w.writerow(["", "", "Total", "", "", "", "", "", f"{trip['total_cents'] / 100:.2f}"])
+        w.writerow(["", "", "Budget", "", "", "", "", "", f"{trip['budget_cents'] / 100:.2f}"])
+        filename = re.sub(r"[^A-Za-z0-9_-]+", "-", trip["name"]).strip("-") or "trip"
+        return Response(
+            "﻿" + out.getvalue(),  # BOM so Excel reads the umlauts right
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}.csv"'},
+        )
+
+    # ------------------------------------------------------------ items
+
+    def item_form_values():
+        kind = request.form.get("kind")
+        if kind not in ("stop", "leg"):
+            raise ValueError("Choose stop or leg")
+        title = form_text("title")
+        if not title:
+            raise ValueError("Please give it a title")
+        nights = parse_nights(request.form.get("nights")) if kind == "stop" else None
+        return kind, title, nights, int(bool(request.form.get("is_placeholder"))), form_text("notes")
+
+    @app.route("/trip/<int:trip_id>/item/new", methods=["GET", "POST"])
+    def item_new(trip_id):
+        trip = load_trip(trip_id)
+        if request.method == "POST":
+            try:
+                kind, title, nights, placeholder, notes = item_form_values()
+                after = int(request.form.get("after", len(trip["items"])))
+            except ValueError as e:
+                flash(str(e), "error")
+                return render_template("item_form.html", trip=trip, item=request.form, new=True)
+            db = get_db()
+            db.execute("UPDATE item SET position = position + 1 WHERE trip_id = ? AND position > ?",
+                       (trip_id, after))
+            item_id = db.execute(
+                "INSERT INTO item (trip_id, position, kind, title, nights, is_placeholder, notes)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (trip_id, after + 1, kind, title, nights, placeholder, notes)).lastrowid
+            renumber(trip_id)
+            db.commit()
+            flash("Added. Now add one or more options with their cost.")
+            return redirect(url_for("option_new", item_id=item_id))
+        kind = request.args.get("kind", "stop")
+        item = {"kind": kind if kind in ("stop", "leg") else "stop", "after": len(trip["items"])}
+        return render_template("item_form.html", trip=trip, item=item, new=True)
+
+    @app.get("/item/<int:item_id>")
+    def item_view(item_id):
+        trip = load_trip(item_trip_id(item_id))
+        item = next(i for i in trip["items"] if i["id"] == item_id)
+        return render_template("item.html", trip=trip, item=item)
+
+    @app.route("/item/<int:item_id>/edit", methods=["GET", "POST"])
+    def item_edit(item_id):
+        trip = load_trip(item_trip_id(item_id))
+        item = next(i for i in trip["items"] if i["id"] == item_id)
+        if request.method == "POST":
+            try:
+                kind, title, nights, placeholder, notes = item_form_values()
+            except ValueError as e:
+                flash(str(e), "error")
+                return render_template("item_form.html", trip=trip, item={**item, **request.form}, new=False)
+            db = get_db()
+            db.execute("UPDATE item SET kind = ?, title = ?, nights = ?, is_placeholder = ?, notes = ?"
+                       " WHERE id = ?", (kind, title, nights, placeholder, notes, item_id))
+            db.commit()
+            return redirect(url_for("item_view", item_id=item_id))
+        return render_template("item_form.html", trip=trip, item=item, new=False)
+
+    @app.post("/item/<int:item_id>/delete")
+    def item_delete(item_id):
+        trip_id = item_trip_id(item_id)
+        db = get_db()
+        db.execute("DELETE FROM item WHERE id = ?", (item_id,))
+        renumber(trip_id)
+        db.commit()
+        flash("Removed.")
+        return redirect(url_for("trip_view", trip_id=trip_id))
+
+    @app.post("/item/<int:item_id>/move/<direction>")
+    def item_move(item_id, direction):
+        trip_id = item_trip_id(item_id)
+        db = get_db()
+        renumber(trip_id)
+        pos = db.execute("SELECT position FROM item WHERE id = ?", (item_id,)).fetchone()["position"]
+        other_pos = pos - 1 if direction == "up" else pos + 1
+        other = db.execute("SELECT id FROM item WHERE trip_id = ? AND position = ?",
+                           (trip_id, other_pos)).fetchone()
+        if other:
+            db.execute("UPDATE item SET position = ? WHERE id = ?", (other_pos, item_id))
+            db.execute("UPDATE item SET position = ? WHERE id = ?", (pos, other["id"]))
+        db.commit()
+        return redirect(url_for("trip_view", trip_id=trip_id) + f"#item-{item_id}")
+
+    # ------------------------------------------------------------ options
+
+    def option_form_values():
+        label = form_text("label")
+        if not label:
+            raise ValueError("Please give the option a name")
+        return (label, form_category(), parse_amount(request.form.get("amount")),
+                form_text("link"), form_text("notes"))
+
+    def sublines_from_form():
+        """New sub-lines typed into the blank rows of the option form."""
+        rows = []
+        labels = request.form.getlist("sub_label")
+        cats = request.form.getlist("sub_category")
+        amounts = request.form.getlist("sub_amount")
+        for label, cat, amount in zip(labels, cats, amounts):
+            label = label.strip()
+            if not label and not amount.strip():
+                continue
+            rows.append((label or "Extra", cat if cat in CATEGORIES else "other", parse_amount(amount)))
+        return rows
+
+    @app.route("/item/<int:item_id>/option/new", methods=["GET", "POST"])
+    def option_new(item_id):
+        trip = load_trip(item_trip_id(item_id))
+        item = next(i for i in trip["items"] if i["id"] == item_id)
+        if request.method == "POST":
+            try:
+                label, category, amount, link, notes = option_form_values()
+                subs = sublines_from_form()
+            except ValueError as e:
+                flash(str(e), "error")
+                return render_template("option_form.html", trip=trip, item=item,
+                                       option=request.form, new=True)
+            db = get_db()
+            option_id = db.execute(
+                "INSERT INTO option (item_id, label, category, amount_cents, link, notes)"
+                " VALUES (?, ?, ?, ?, ?, ?)", (item_id, label, category, amount, link, notes)).lastrowid
+            for s in subs:
+                db.execute("INSERT INTO subline (option_id, label, category, amount_cents)"
+                           " VALUES (?, ?, ?, ?)", (option_id, *s))
+            if request.form.get("choose") or item["chosen"] is None:
+                choose_option(item_id, option_id)
+            db.commit()
+            return redirect(url_for("item_view", item_id=item_id))
+        default_cat = "lodging" if item["kind"] == "stop" else "fuel"
+        return render_template("option_form.html", trip=trip, item=item,
+                               option={"category": default_cat}, new=True)
+
+    @app.route("/option/<int:option_id>/edit", methods=["GET", "POST"])
+    def option_edit(option_id):
+        row = option_row(option_id)
+        trip = load_trip(row["trip_id"])
+        item = next(i for i in trip["items"] if i["id"] == row["item_id"])
+        option = next(o for o in item["options"] if o["id"] == option_id)
+        if request.method == "POST":
+            db = get_db()
+            try:
+                label, category, amount, link, notes = option_form_values()
+                existing = []
+                for s in option["sublines"]:
+                    if request.form.get(f"del_{s['id']}"):
+                        existing.append((None, s["id"]))
+                        continue
+                    cat = request.form.get(f"cat_{s['id']}", s["category"])
+                    existing.append(((form_text(f"label_{s['id']}") or "Extra",
+                                      cat if cat in CATEGORIES else "other",
+                                      parse_amount(request.form.get(f"amount_{s['id']}"))), s["id"]))
+                new_subs = sublines_from_form()
+            except ValueError as e:
+                flash(str(e), "error")
+                return render_template("option_form.html", trip=trip, item=item,
+                                       option={**option, **request.form}, new=False)
+            db.execute("UPDATE option SET label = ?, category = ?, amount_cents = ?, link = ?, notes = ?"
+                       " WHERE id = ?", (label, category, amount, link, notes, option_id))
+            for values, sub_id in existing:
+                if values is None:
+                    db.execute("DELETE FROM subline WHERE id = ?", (sub_id,))
+                else:
+                    db.execute("UPDATE subline SET label = ?, category = ?, amount_cents = ? WHERE id = ?",
+                               (*values, sub_id))
+            for s in new_subs:
+                db.execute("INSERT INTO subline (option_id, label, category, amount_cents)"
+                           " VALUES (?, ?, ?, ?)", (option_id, *s))
+            if request.form.get("choose"):
+                choose_option(row["item_id"], option_id)
+            db.commit()
+            return redirect(url_for("item_view", item_id=row["item_id"]))
+        option = {**option, "amount": money(option["amount_cents"])}
+        return render_template("option_form.html", trip=trip, item=item, option=option, new=False)
+
+    @app.post("/option/<int:option_id>/choose")
+    def option_choose(option_id):
+        row = option_row(option_id)
+        choose_option(row["item_id"], option_id)
+        get_db().commit()
+        target = request.form.get("next")
+        if target == "trip":
+            return redirect(url_for("trip_view", trip_id=row["trip_id"]) + f"#item-{row['item_id']}")
+        return redirect(url_for("item_view", item_id=row["item_id"]))
+
+    @app.post("/option/<int:option_id>/delete")
+    def option_delete(option_id):
+        row = option_row(option_id)
+        db = get_db()
+        db.execute("DELETE FROM option WHERE id = ?", (option_id,))
+        if row["chosen"]:
+            nxt = db.execute("SELECT id FROM option WHERE item_id = ? ORDER BY id LIMIT 1",
+                             (row["item_id"],)).fetchone()
+            if nxt:
+                choose_option(row["item_id"], nxt["id"])
+        db.commit()
+        flash("Option removed.")
+        return redirect(url_for("item_view", item_id=row["item_id"]))
+
+    return app
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    app.run(debug=True, host="0.0.0.0", port=int(os.environ.get("PORT", "5000")))

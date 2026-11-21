@@ -1,0 +1,16 @@
+# Add this service to the existing docker-compose.yml on carbon.
+# The planner folder sits next to the compose file as ./holiday-planner.
+services:
+  holiday-planner:
+    build: ./holiday-planner
+    container_name: holiday-planner
+    restart: unless-stopped
+    ports:
+      - "8095:8080"
+    volumes:
+      - ./holiday-planner/data:/data
+    # Optional shared login (e.g. for your wife on another device). Leave out to
+    # rely on the home network and VPN only.
+    # environment:
+    #   APP_USER: family
+    #   APP_PASSWORD: change-me

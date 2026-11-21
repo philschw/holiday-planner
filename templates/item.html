@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }}{% endblock %}
+{% block topnav %}
+  <nav><a href="{{ url_for('trip_view', trip_id=trip.id) }}#item-{{ item.id }}">← {{ trip.name }}</a></nav>
+{% endblock %}
+{% block content %}
+<p class="kicker">{{ 'Stop' if item.kind == 'stop' else 'Leg' }}{% if item.is_placeholder %} · <span class="badge">estimate</span>{% endif %}</p>
+<h1>{{ item.title }}</h1>
+{% if item.kind == 'stop' and item.nights %}<p class="muted">{{ item.nights|nights }}</p>{% endif %}
+{% if item.notes %}<p class="notes">{{ item.notes }}</p>{% endif %}
+
+{% include "_totals.html" %}
+
+<h2>Options</h2>
+{% if not item.options %}
+  <p class="muted">No options yet. Add one with its cost.</p>
+{% endif %}
+<div class="options">
+  {% for o in item.options %}
+    <article class="card option {{ 'chosen' if o.chosen }}">
+      <header class="row">
+        <strong>{{ o.label }}</strong>
+        {% if o.chosen %}<span class="badge ok">chosen</span>{% endif %}
+      </header>
+      <table class="lines">
+        <tr><td>{{ o.label if o.sublines else 'Cost' }} <span class="cat">{{ o.category }}</span></td><td class="num">{{ o.amount_cents|money }}</td></tr>
+        {% for s in o.sublines %}
+          <tr><td>{{ s.label }} <span class="cat">{{ s.category }}</span></td><td class="num">{{ s.amount_cents|money }}</td></tr>
+        {% endfor %}
+        <tr class="sum"><td>Total</td><td class="num">{{ trip.currency }} {{ o.total_cents|money }}</td></tr>
+      </table>
+      {% if not o.chosen %}
+        <p class="diff {{ 'up' if o.diff_cents > 0 else 'down' if o.diff_cents < 0 }}">
+          {{ o.diff_cents|money(signed=true) }} vs. current choice
+          <span class="muted small">→ trip total {{ o.trip_total_if_chosen|money }}</span>
+        </p>
+      {% endif %}
+      {% if o.notes %}<p class="small muted">{{ o.notes }}</p>{% endif %}
+      {% if o.link %}<p class="small"><a href="{{ o.link }}" target="_blank" rel="noopener noreferrer">Booking page ↗</a></p>{% endif %}
+      <div class="actions">
+        {% if not o.chosen %}
+          <form method="post" action="{{ url_for('option_choose', option_id=o.id) }}">
+            <button class="btn primary">Choose this</button>
+          </form>
+        {% endif %}
+        <a class="btn" href="{{ url_for('option_edit', option_id=o.id) }}">Edit</a>
+      </div>
+    </article>
+  {% endfor %}
+</div>
+
+<div class="actions">
+  <a class="btn primary" href="{{ url_for('option_new', item_id=item.id) }}">+ Add option</a>
+  <a class="btn" href="{{ url_for('item_edit', item_id=item.id) }}">Edit {{ item.kind }}</a>
+</div>
+{% endblock %}

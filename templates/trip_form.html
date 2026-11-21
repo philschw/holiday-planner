@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New trip' if new else 'Edit trip' }}{% endblock %}
+{% block content %}
+<h1>{{ 'New trip' if new else 'Edit trip' }}</h1>
+<form method="post" class="form">
+  <label>Name <input name="name" required value="{{ trip.name or '' }}" placeholder="Sicily 2027"></label>
+  <div class="cols">
+    <label>Currency
+      <select name="currency">
+        {% for c in CURRENCIES %}<option {{ 'selected' if trip.currency == c }}>{{ c }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Budget <input name="budget" inputmode="decimal" value="{{ trip.budget or '' }}" placeholder="2500"></label>
+  </div>
+  <label>Start date (optional) <input type="date" name="start_date" value="{{ trip.start_date or '' }}"></label>
+  <label>Notes <textarea name="notes" rows="3">{{ trip.notes or '' }}</textarea></label>
+  <div class="actions">
+    <button class="btn primary">Save</button>
+    <a class="btn" href="{{ url_for('trip_view', trip_id=trip.id) if not new else url_for('index') }}">Cancel</a>
+  </div>
+</form>
+{% if not new %}
+  <hr>
+  <div class="actions">
+    <form method="post" action="{{ url_for('trip_copy', trip_id=trip.id) }}">
+      <button class="btn">Copy as new trip</button>
+    </form>
+    <form method="post" action="{{ url_for('trip_delete', trip_id=trip.id) }}" data-confirm="Delete this whole trip?">
+      <button class="btn danger">Delete trip</button>
+    </form>
+  </div>
+{% endif %}
+{% endblock %}

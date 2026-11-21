@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Add' if new else 'Edit' }} {{ item.kind }}{% endblock %}
+{% block topnav %}
+  <nav><a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a></nav>
+{% endblock %}
+{% block content %}
+<h1>{{ 'Add' if new else 'Edit' }} {{ 'stop' if item.kind == 'stop' else 'leg' }}</h1>
+<form method="post" class="form" id="item-form">
+  <fieldset class="seg">
+    <label><input type="radio" name="kind" value="stop" {{ 'checked' if item.kind == 'stop' }}> Stop</label>
+    <label><input type="radio" name="kind" value="leg" {{ 'checked' if item.kind == 'leg' }}> Leg</label>
+  </fieldset>
+  <label>Title <input name="title" required value="{{ item.title or '' }}" placeholder="Genoa, or Genoa to Sicily"></label>
+  <label class="stop-only">Nights <input name="nights" inputmode="decimal" value="{{ item.nights if item.nights is not none else '' }}" placeholder="2"></label>
+  <label class="check"><input type="checkbox" name="is_placeholder" value="1" {{ 'checked' if item.is_placeholder and item.is_placeholder != '0' }}>
+    Placeholder (rough guess, shown as estimate)</label>
+  <label>Notes <textarea name="notes" rows="3">{{ item.notes or '' }}</textarea></label>
+  {% if new %}
+    <label>Place after
+      <select name="after">
+        <option value="0" {{ 'selected' if item.after|int == 0 }}>(at the start)</option>
+        {% for i in trip['items'] %}
+          <option value="{{ loop.index }}" {{ 'selected' if item.after|int == loop.index }}>{{ loop.index }}. {{ i.title }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  {% endif %}
+  <div class="actions">
+    <button class="btn primary">{{ 'Add and add options' if new else 'Save' }}</button>
+    <a class="btn" href="{{ url_for('item_view', item_id=item.id) if not new else url_for('trip_view', trip_id=trip.id) }}">Cancel</a>
+  </div>
+</form>
+{% if not new %}
+  <hr>
+  <form method="post" action="{{ url_for('item_delete', item_id=item.id) }}" data-confirm="Remove {{ item.title }} and all its options?">
+    <button class="btn danger">Remove this {{ item.kind }}</button>
+  </form>
+{% endif %}
+{% endblock %}
