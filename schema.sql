@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS item (
     title          TEXT    NOT NULL,
     nights         REAL,
     is_placeholder INTEGER NOT NULL DEFAULT 0,
-    notes          TEXT    NOT NULL DEFAULT ''
+    notes          TEXT    NOT NULL DEFAULT '',
+    weather_place  TEXT    NOT NULL DEFAULT ''  -- place name for the weather lookup (added in v2)
 );
 CREATE INDEX IF NOT EXISTS item_trip ON item(trip_id, position);
 
@@ -49,3 +50,42 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- ------------------------------------------------------------ packing (v2)
+
+-- Master packing list, edited under Settings.
+CREATE TABLE IF NOT EXISTS packing_master (
+    id        INTEGER PRIMARY KEY,
+    name      TEXT    NOT NULL,
+    category  TEXT    NOT NULL DEFAULT 'other',
+    audience  TEXT    NOT NULL DEFAULT 'everyone',  -- everyone, adults, kids
+    condition TEXT    NOT NULL DEFAULT 'always',    -- always, warm, cool, cold, rain
+    per_day   INTEGER NOT NULL DEFAULT 0,           -- 1 = one per day of the trip
+    position  INTEGER NOT NULL DEFAULT 0
+);
+
+-- One packing list per trip: which conditions apply, laundry, cached weather.
+CREATE TABLE IF NOT EXISTS packing_list (
+    trip_id         INTEGER PRIMARY KEY REFERENCES trip(id) ON DELETE CASCADE,
+    conditions      TEXT    NOT NULL DEFAULT '',   -- comma separated, in use
+    auto_conditions TEXT    NOT NULL DEFAULT '',   -- what the weather suggested
+    weather_json    TEXT    NOT NULL DEFAULT '',
+    weather_at      TEXT,
+    laundry         INTEGER NOT NULL DEFAULT 0,
+    laundry_days    INTEGER NOT NULL DEFAULT 4     -- wash every this many days
+);
+
+-- The trip's tick-box list. master_id is NULL for items added by hand.
+CREATE TABLE IF NOT EXISTS packing_item (
+    id        INTEGER PRIMARY KEY,
+    trip_id   INTEGER NOT NULL REFERENCES trip(id) ON DELETE CASCADE,
+    master_id INTEGER,
+    name      TEXT    NOT NULL,
+    category  TEXT    NOT NULL DEFAULT 'other',
+    audience  TEXT    NOT NULL DEFAULT 'everyone',
+    condition TEXT    NOT NULL DEFAULT 'always',
+    qty       INTEGER,
+    checked   INTEGER NOT NULL DEFAULT 0,
+    removed   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS packing_item_trip ON packing_item(trip_id);

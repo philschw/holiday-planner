@@ -71,6 +71,95 @@ STARTER_TRIP = {
 }
 
 
+# Default master packing list: (name, category, audience, condition, per_day)
+# audience: everyone (shared), adults, kids
+# condition: always, warm, cool, cold, rain (see weather.CONDITIONS)
+# per_day: 1 = one per day of the trip (fewer when laundry is available)
+DEFAULT_PACKING = [
+    # shared
+    ("Passports / ID cards", "documents", "everyone", "always", 0),
+    ("Health insurance cards", "documents", "everyone", "always", 0),
+    ("Driving licence and car papers", "documents", "everyone", "always", 0),
+    ("Ferry and hotel bookings", "documents", "everyone", "always", 0),
+    ("Cash and bank cards", "documents", "everyone", "always", 0),
+    ("Warning triangle and hi-vis vests", "car", "everyone", "always", 0),
+    ("Phone chargers and cables", "tech", "everyone", "always", 0),
+    ("Power bank", "tech", "everyone", "always", 0),
+    ("Plug adapter (Swiss to EU)", "tech", "everyone", "always", 0),
+    ("First-aid kit and plasters", "health", "everyone", "always", 0),
+    ("Painkillers and fever reducer", "health", "everyone", "always", 0),
+    ("Thermometer", "health", "everyone", "always", 0),
+    ("Hand sanitiser and wet wipes", "toiletries", "everyone", "always", 0),
+    ("Toothpaste", "toiletries", "everyone", "always", 0),
+    ("Shampoo and shower gel", "toiletries", "everyone", "always", 0),
+    ("Laundry bag", "other", "everyone", "always", 0),
+    ("Snacks and water bottles for the drive", "car", "everyone", "always", 0),
+    ("Day backpack", "other", "everyone", "always", 0),
+    ("Sunscreen", "beach", "everyone", "warm", 0),
+    ("After-sun lotion", "beach", "everyone", "warm", 0),
+    ("Insect repellent", "health", "everyone", "warm", 0),
+    ("Beach towels", "beach", "everyone", "warm", 0),
+    ("Umbrella", "other", "everyone", "rain", 0),
+    # adults
+    ("Underwear", "clothes", "adults", "always", 1),
+    ("Socks", "clothes", "adults", "always", 1),
+    ("T-shirts / tops", "clothes", "adults", "always", 1),
+    ("Trousers or skirts", "clothes", "adults", "always", 0),
+    ("Pyjamas", "clothes", "adults", "always", 0),
+    ("Comfortable walking shoes", "shoes", "adults", "always", 0),
+    ("Toothbrush", "toiletries", "adults", "always", 0),
+    ("Deodorant, razor, personal toiletries", "toiletries", "adults", "always", 0),
+    ("Glasses / contact lenses", "health", "adults", "always", 0),
+    ("Personal medication", "health", "adults", "always", 0),
+    ("Book or e-reader", "fun", "adults", "always", 0),
+    ("Sunglasses", "beach", "adults", "warm", 0),
+    ("Swimwear", "beach", "adults", "warm", 0),
+    ("Shorts", "clothes", "adults", "warm", 0),
+    ("Sandals", "shoes", "adults", "warm", 0),
+    ("Sun hat", "beach", "adults", "warm", 0),
+    ("Sweater or light jacket", "clothes", "adults", "cool", 0),
+    ("Warm jacket", "clothes", "adults", "cold", 0),
+    ("Hat, scarf and gloves", "clothes", "adults", "cold", 0),
+    ("Rain jacket", "clothes", "adults", "rain", 0),
+    # kids
+    ("Underwear", "clothes", "kids", "always", 1),
+    ("Socks", "clothes", "kids", "always", 1),
+    ("T-shirts / tops", "clothes", "kids", "always", 1),
+    ("Spare outfit in the car", "clothes", "kids", "always", 0),
+    ("Trousers", "clothes", "kids", "always", 0),
+    ("Pyjamas", "clothes", "kids", "always", 0),
+    ("Shoes", "shoes", "kids", "always", 0),
+    ("Toothbrush", "toiletries", "kids", "always", 0),
+    ("Kids' medication", "health", "kids", "always", 0),
+    ("Cuddly toy", "fun", "kids", "always", 0),
+    ("Books, games and toys for the car", "fun", "kids", "always", 0),
+    ("Tablet and headphones", "tech", "kids", "always", 0),
+    ("Swimwear", "beach", "kids", "warm", 0),
+    ("Sun hat", "beach", "kids", "warm", 0),
+    ("UV swim shirt", "beach", "kids", "warm", 0),
+    ("Kids' sunscreen (high SPF)", "beach", "kids", "warm", 0),
+    ("Water shoes or sandals", "shoes", "kids", "warm", 0),
+    ("Shorts", "clothes", "kids", "warm", 0),
+    ("Beach toys (bucket, spade)", "beach", "kids", "warm", 0),
+    ("Swim aids / armbands", "beach", "kids", "warm", 0),
+    ("Hoodie or fleece", "clothes", "kids", "cool", 0),
+    ("Warm jacket", "clothes", "kids", "cold", 0),
+    ("Hat and gloves", "clothes", "kids", "cold", 0),
+    ("Rain jacket", "clothes", "kids", "rain", 0),
+    ("Rain boots", "shoes", "kids", "rain", 0),
+]
+
+
+def insert_packing_defaults(db):
+    """Add the default master packing list. Caller commits."""
+    for pos, (name, category, audience, condition, per_day) in enumerate(DEFAULT_PACKING, start=1):
+        db.execute(
+            "INSERT INTO packing_master (name, category, audience, condition, per_day, position)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (name, category, audience, condition, per_day, pos),
+        )
+
+
 def insert_trip(db, data=STARTER_TRIP):
     """Insert a trip described as above. Caller commits."""
     cur = db.execute(

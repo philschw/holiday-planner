@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Packing · {{ trip.name }}{% endblock %}
+{% block topnav %}
+  <nav>
+    <a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a>
+    <a href="{{ url_for('settings_packing') }}">Settings</a>
+  </nav>
+{% endblock %}
+{% block content %}
+<h1>Packing list</h1>
+<p class="muted small">{{ trip.name }} · {{ view.days }} days{% if plist.laundry %} · laundry every {{ plist.laundry_days }} days{% endif %}</p>
+
+<div class="totals pack-progress">
+  <div class="total-main">
+    <span class="label">Packed</span>
+    <span class="amount"><span id="pack-done">{{ view.done }}</span> / <span id="pack-total">{{ view.total }}</span></span>
+  </div>
+  <div class="bar"><span class="firm" id="pack-bar" style="width: {{ (100 * view.done / view.total)|round|int if view.total else 0 }}%"></span></div>
+</div>
+
+<details class="card weather" {{ 'open' if not view.weather or not view.weather.ok }}>
+  <summary><strong>Weather</strong>
+    <span class="muted small">
+      {% if view.weather and view.weather.ok %}checked {{ plist.weather_at }}{% else %}not available{% endif %}
+    </span>
+  </summary>
+  {% if view.weather %}
+    <ul class="wx-list">
+      {% for s in view.weather.stops %}
+        <li>
+          <strong>{{ s.title }}</strong>
+          <span class="muted small">{{ s.start[8:10] }}.{{ s.start[5:7] }}.–{{ s.end[8:10] }}.{{ s.end[5:7] }}.{% if s.place %} · {{ s.place }}{% endif %}</span><br>
+          <span class="{{ 'neg' if s.error }}">{{ describe(s) }}</span>
+          {% if s.error and s.item_id %} · <a href="{{ url_for('item_edit', item_id=s.item_id) }}">set a place</a>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% elif not trip.start_date %}
+    <p class="small">Add a <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">start date</a> to look up the weather.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('packing_weather', trip_id=trip.id) }}">
+    <button class="btn small">{{ 'Check the weather again' if view.weather else 'Check the weather' }}</button>
+  </form>
+</details>
+
+<form method="post" action="{{ url_for('packing_options', trip_id=trip.id) }}" class="card form pack-options">
+  <p class="kicker">Pack for</p>
+  <div class="chips">
+    {% for c in WEATHER_CONDITIONS %}
+      <label class="chip"><input type="checkbox" name="cond_{{ c }}" value="1" {{ 'checked' if c in view.active }}>
+        {{ CONDITIONS[c] }}{% if c in view.auto %} <span class="muted small">(forecast)</span>{% endif %}</label>
+    {% endfor %}
+  </div>
+  <label class="check"><input type="checkbox" name="laundry" value="1" {{ 'checked' if plist.laundry }}>
+    Laundry available (pack fewer clothes)</label>
+  <label class="inline">Wash every
+    <input name="laundry_days" type="number" min="1" max="30" value="{{ plist.laundry_days }}"> days</label>
+  <button class="btn small">Update list</button>
+</form>
+
+{% for key, label, rows in view.groups %}
+  <h2 id="aud-{{ key }}">{{ label }}</h2>
+  <ul class="pack">
+    {% for r in rows %}
+      {% if loop.changed(r.category) %}<li class="subhead">{{ r.category }}</li>{% endif %}
+      <li id="p-{{ r.id }}" class="{{ 'done' if r.checked }}">
+        <form method="post" action="{{ url_for('packing_item', pid=r.id, action='toggle') }}" class="tick" data-tick>
+          <button aria-pressed="{{ 'true' if r.checked else 'false' }}">
+            <span class="box" aria-hidden="true"></span>
+            <span class="name">{{ r.name }}{% if r.qty %} <span class="qty">×{{ r.qty }}{{ ' each' if key != 'everyone' }}</span>{% endif %}</span>
+          </button>
+        </form>
+        {% if r.condition != 'always' %}<span class="cat cond">{{ r.condition }}</span>{% endif %}
+        <form method="post" action="{{ url_for('packing_item', pid=r.id, action='remove') }}">
+          <button class="icon" title="Remove from this trip">✕</button>
+        </form>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <p class="muted">Nothing on the list. Add items below or under Settings.</p>
+{% endfor %}
+
+<form method="post" action="{{ url_for('packing_add', trip_id=trip.id) }}" class="form add-row">
+  <input name="name" placeholder="Add an item for this trip" required>
+  <select name="audience">
+    {% for key, label in AUDIENCES.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+  </select>
+  <button class="btn primary">Add</button>
+</form>
+
+{% if view.removed %}
+  <details class="card">
+    <summary>Removed from this trip ({{ view.removed|length }})</summary>
+    <ul class="pack">
+      {% for r in view.removed %}
+        <li><span class="name">{{ r.name }} <span class="muted small">{{ AUDIENCES[r.audience] }}</span></span>
+          <form method="post" action="{{ url_for('packing_item', pid=r.id, action='restore') }}">
+            <button class="btn small">Put back</button>
+          </form></li>
+      {% endfor %}
+    </ul>
+  </details>
+{% endif %}
+
+<div class="actions">
+  <button class="btn" onclick="window.print()">Print</button>
+  <form method="post" action="{{ url_for('packing_untick', trip_id=trip.id) }}" data-confirm="Untick everything (e.g. to pack for the way home)?">
+    <button class="btn">Untick all</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Packing settings{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block topnav %}
+  <nav><a href="{{ url_for('index') }}">← Trips</a></nav>
+{% endblock %}
+{% macro selects(prefix, m) %}
+  <select name="{{ prefix }}cat{{ m.sfx }}" aria-label="Category">
+    {% for c in PACK_CATEGORIES %}<option {{ 'selected' if m.category == c }}>{{ c }}</option>{% endfor %}
+  </select>
+  <select name="{{ prefix }}aud{{ m.sfx }}" aria-label="Who">
+    {% for key, label in AUDIENCES.items() %}<option value="{{ key }}" {{ 'selected' if m.audience == key }}>{{ label }}</option>{% endfor %}
+  </select>
+  <select name="{{ prefix }}cond{{ m.sfx }}" aria-label="When">
+    {% for key in CONDITIONS %}<option value="{{ key }}" {{ 'selected' if m.condition == key }}>{{ key|capitalize }}</option>{% endfor %}
+  </select>
+  <select name="{{ prefix }}perday{{ m.sfx }}" aria-label="How many">
+    <option value="0" {{ 'selected' if not m.per_day }}>One / a few</option>
+    <option value="1" {{ 'selected' if m.per_day }}>One per day</option>
+  </select>
+{% endmacro %}
+{% block content %}
+<h1>Packing settings</h1>
+<p class="muted small">The master list every trip's packing list is made from. "When" decides which weather
+  brings an item onto the list (warm: 23°C+, cool: evenings under 15°C, cold: 5°C or less); "One per day" items scale with the trip length and drop when laundry is available.</p>
+<form method="post" class="form" id="master-form">
+  {% for key, label, rows in groups %}
+    <h2>{{ label }} <span class="muted small">({{ rows|length }})</span></h2>
+    {% for m in rows %}
+      <div class="mrow">
+        <input name="name_{{ m.id }}" value="{{ m.name }}" aria-label="Item">
+        {{ selects('', {'sfx': '_' ~ m.id, 'category': m.category, 'audience': m.audience, 'condition': m.condition, 'per_day': m.per_day}) }}
+        <label class="check"><input type="checkbox" name="del_{{ m.id }}" value="1"> remove</label>
+      </div>
+    {% endfor %}
+    <div class="mrow new">
+      <input name="new_name" placeholder="+ New item for {{ label|lower }}" aria-label="New item">
+      <select name="new_category" aria-label="Category">
+        {% for c in PACK_CATEGORIES %}<option {{ 'selected' if c == 'other' }}>{{ c }}</option>{% endfor %}
+      </select>
+      <select name="new_audience" aria-label="Who">
+        {% for k, l in AUDIENCES.items() %}<option value="{{ k }}" {{ 'selected' if k == key }}>{{ l }}</option>{% endfor %}
+      </select>
+      <select name="new_condition" aria-label="When">
+        {% for k in CONDITIONS %}<option value="{{ k }}">{{ k|capitalize }}</option>{% endfor %}
+      </select>
+      <select name="new_per_day" aria-label="How many">
+        <option value="0">One / a few</option><option value="1">One per day</option>
+      </select>
+    </div>
+  {% endfor %}
+  <div class="actions sticky-bottom">
+    <button class="btn primary">Save</button>
+  </div>
+</form>
+<hr>
+<form method="post" action="{{ url_for('settings_packing_defaults') }}" class="actions">
+  <button class="btn">Add missing default items back</button>
+</form>
+{% endblock %}

@@ -52,3 +52,24 @@ if (optionForm) {
     clone.querySelector("input").focus();
   });
 }
+
+// Packing list: tick items without reloading the page.
+document.querySelectorAll("form[data-tick]").forEach((form) => {
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const li = form.closest("li");
+    const button = form.querySelector("button");
+    try {
+      const res = await fetch(form.action, { method: "POST", headers: { "X-Requested-With": "fetch" } });
+      if (!res.ok) throw new Error(res.status);
+      const data = await res.json();
+      li.classList.toggle("done", data.checked);
+      button.setAttribute("aria-pressed", String(data.checked));
+      document.getElementById("pack-done").textContent = data.done;
+      document.getElementById("pack-total").textContent = data.total;
+      document.getElementById("pack-bar").style.width = (data.total ? (100 * data.done) / data.total : 0) + "%";
+    } catch {
+      form.submit(); // fall back to a normal post
+    }
+  });
+});

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Packing · {{ trip.name }}{% endblock %}
+{% block topnav %}
+  <nav><a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a></nav>
+{% endblock %}
+{% block content %}
+<h1>Packing list</h1>
+<p>The app checks the weather for each stop, then builds a tick-box list
+  for adults, kids and the shared things from your <a href="{{ url_for('settings_packing') }}">master packing list</a>.</p>
+{% if not trip.start_date %}
+  <p class="flash error">This trip has no start date yet, so the weather can't be looked up.
+    <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Add a start date</a>, or go ahead and get a list for every kind of weather.</p>
+{% elif stops %}
+  <table class="table">
+    <thead><tr><th>Stop</th><th>Dates</th></tr></thead>
+    <tbody>
+    {% for s in stops %}
+      <tr><td>{{ s.title }}{% if not s.query %} <span class="badge">no place</span>{% endif %}</td>
+          <td>{{ s.start.strftime('%d.%m.') }}–{{ s.end.strftime('%d.%m.%Y') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+<form method="post" action="{{ url_for('packing_weather', trip_id=trip.id) }}" class="actions">
+  <button class="btn primary">{{ 'Check weather and make the list' if trip.start_date else 'Make the list' }}</button>
+</form>
+{% endblock %}

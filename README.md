@@ -19,6 +19,27 @@ guesses to be replaced with real prices.
   each option would change the total.
 - **Forms**: add or edit stops, legs, options and their extra lines.
 - **Summary**: totals by category and by item, print or save as PDF, CSV download.
+- **Packing list** (per trip): checks the weather for each stop, then builds a
+  tick-box list for adults, kids and shared things. Tick items off, add your
+  own, remove what you don't need (removed items can be put back). "Laundry
+  available" caps per-day items such as underwear and socks. "Untick all"
+  resets the ticks for packing on the way home.
+- **Settings** (`/settings/packing`): the master packing list. Each item has a
+  category, who it's for (everyone, adults, kids), when it's needed (always,
+  warm, cool, cold, rain) and whether it's one per day. Changes flow into every
+  trip's list the next time it's opened; ticks are kept.
+
+## Weather
+
+Uses the free Open-Meteo APIs (no key, no account). Each stop's dates come
+from the trip start date plus the nights of earlier stops, and its place from
+the stop title, or from "Place for the weather" on the stop (e.g. `Palermo`
+for a stop called "Sicily"). Stops marked TBD are skipped. If the whole stay is
+within the next 15 days you get the real forecast; further out you get the
+typical weather from the same dates in the last three years. If the lookup
+fails (no internet, place not found), the list falls back to covering every
+kind of weather and you can untick what won't apply. The container needs
+outbound internet to `*.open-meteo.com`.
 
 ## Run on a laptop
 
@@ -39,6 +60,20 @@ Tests: `.venv/bin/pip install pytest && .venv/bin/python -m pytest`
 5. Add `holiday-planner/data/` to the NAS backup sync.
 
 Rebuild after code changes with the same command; `data/` is untouched.
+
+## Updating carbon from an older version
+
+The database is migrated automatically on start: new tables are added and the
+`item` table gets one new column. Nothing existing is changed or removed. Before
+the first migration a copy is saved as `data/planner-before-packing-<time>.db`.
+
+1. Replace the code in `~/media/holiday-planner` with the new version, but keep
+   the `data/` folder as it is.
+2. `docker compose up -d --build holiday-planner`
+3. Open the trip and tap **Packing list**.
+
+To roll back: stop the container, put the old code back, copy
+`data/planner-before-packing-*.db` over `data/planner.db`, rebuild.
 
 ## Configuration
 

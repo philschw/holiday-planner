@@ -16,12 +16,14 @@ Configuration (environment variables):
 import csv
 import hmac
 import io
+import json
 import os
 import re
 import secrets
 import sqlite3
 import time
-from datetime import datetime
+import math
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from flask import (
@@ -30,11 +32,15 @@ from flask import (
 )
 
 import seed
+import weather
 
 BASE_DIR = Path(__file__).resolve().parent
 
 CATEGORIES = ["lodging", "food", "activities", "fuel", "tolls", "ferry", "parking", "other"]
 CURRENCIES = ["CHF", "EUR"]
+AUDIENCES = {"everyone": "Everyone (shared)", "adults": "Adults", "kids": "Kids"}
+PACK_CATEGORIES = ["documents", "clothes", "shoes", "toiletries", "health", "beach",
+                   "tech", "car", "fun", "other"]
 
 
 # ---------------------------------------------------------------- database
@@ -53,19 +59,58 @@ def close_db(_exc=None):
         db.close()
 
 
+def item_columns(db):
+    return {r["name"] for r in db.execute("PRAGMA table_info(item)")}
+
+
+def backup_before_migration():
+    """Keep a copy of a v1 database before its first schema change."""
+    db_path = Path(current_app.config["DB_PATH"])
+    if not db_path.exists():
+        return
+    con = sqlite3.connect(db_path, timeout=10)
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(item)")}
+        if not cols or "weather_place" in cols:
+            return  # brand new database, or already migrated
+        target = db_path.parent / f"{db_path.stem}-before-packing-{datetime.now():%Y%m%d-%H%M%S}.db"
+        tmp = target.with_suffix(".tmp")
+        dst = sqlite3.connect(tmp)
+        try:
+            con.backup(dst)
+        finally:
+            dst.close()
+        os.replace(tmp, target)
+    finally:
+        con.close()
+
+
 def init_db(seed_starter=True):
-    """Create missing tables; add the starter trip the first time only."""
+    """Create missing tables, migrate older databases, add starter data once.
+
+    Migrations only ever add tables or columns, so existing trips stay as they
+    are. A v1 database is copied to data/planner-before-packing-*.db first.
+    """
+    backup_before_migration()
     db = get_db()
     db.execute("BEGIN IMMEDIATE")  # serialise first start across gunicorn workers
     try:
         for statement in (BASE_DIR / "schema.sql").read_text().split(";"):
             if statement.strip():
                 db.execute(statement)
+        if "weather_place" not in item_columns(db):
+            db.execute("ALTER TABLE item ADD COLUMN weather_place TEXT NOT NULL DEFAULT ''")
         already_seeded = db.execute("SELECT 1 FROM meta WHERE key = 'seeded'").fetchone()
         has_trips = db.execute("SELECT 1 FROM trip LIMIT 1").fetchone()
         if seed_starter and not already_seeded and not has_trips:
             seed.insert_trip(db)
         db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('seeded', '1')")
+        packing_seeded = db.execute("SELECT 1 FROM meta WHERE key = 'packing_seeded'").fetchone()
+        has_master = db.execute("SELECT 1 FROM packing_master LIMIT 1").fetchone()
+        if not packing_seeded and not has_master:
+            seed.insert_packing_defaults(db)
+        db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('packing_seeded', '1')")
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '2')")
         db.commit()
     except Exception:
         db.rollback()
@@ -275,7 +320,112 @@ def copy_trip(trip_id, new_name):
         " WHERE i.trip_id = ? ORDER BY i.position, o.id", (new_id,))]
     for oid, link in zip(new_ids, old_links):
         db.execute("UPDATE option SET link = ? WHERE id = ?", (link, oid))
+    new_items = [r["id"] for r in db.execute(
+        "SELECT id FROM item WHERE trip_id = ? ORDER BY position, id", (new_id,))]
+    for iid, old in zip(new_items, data["items"]):
+        db.execute("UPDATE item SET weather_place = ? WHERE id = ?", (old["weather_place"], iid))
     return new_id
+
+
+# ---------------------------------------------------------------- packing
+
+def trip_days(trip):
+    """Days to pack for: nights at stops plus the day you leave."""
+    return max(1, math.ceil(trip["nights"] or 0) + 1)
+
+
+def stops_with_dates(trip):
+    """Stops with their dates, worked out from the trip start date and nights."""
+    try:
+        day = date.fromisoformat(trip["start_date"] or "")
+    except ValueError:
+        return []
+    out = []
+    for item in trip["items"]:
+        if item["kind"] != "stop":
+            continue
+        nights = math.ceil(item["nights"] or 0)
+        out.append({
+            "item_id": item["id"],
+            "title": item["title"],
+            "query": weather.place_query(item.get("weather_place") or item["title"]),
+            "start": day,
+            "end": day + timedelta(days=max(nights, 1) - 1),
+        })
+        day += timedelta(days=nights)
+    return out
+
+
+def pack_qty(per_day, days, plist):
+    if not per_day:
+        return None
+    if plist["laundry"]:
+        return min(days, max(1, plist["laundry_days"]) + 1)  # one spare
+    return days
+
+
+def get_packing_list(trip_id):
+    row = get_db().execute("SELECT * FROM packing_list WHERE trip_id = ?", (trip_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def active_conditions(plist):
+    return {"always", *[c for c in plist["conditions"].split(",") if c]}
+
+
+def sync_packing(trip, plist):
+    """Bring a trip's list in line with the master list, conditions and laundry.
+
+    Ticks, removed items and hand-added items are kept. Master items that no
+    longer apply disappear unless they were already ticked.
+    """
+    db = get_db()
+    active = active_conditions(plist)
+    days = trip_days(trip)
+    wanted = {m["id"]: m for m in db.execute("SELECT * FROM packing_master")
+              if m["condition"] in active}
+    existing = {r["master_id"]: r for r in db.execute(
+        "SELECT * FROM packing_item WHERE trip_id = ? AND master_id IS NOT NULL", (trip["id"],))}
+    for mid, m in wanted.items():
+        values = (m["name"], m["category"], m["audience"], m["condition"],
+                  pack_qty(m["per_day"], days, plist))
+        if mid in existing:
+            db.execute("UPDATE packing_item SET name = ?, category = ?, audience = ?, condition = ?,"
+                       " qty = ? WHERE id = ?", (*values, existing[mid]["id"]))
+        else:
+            db.execute("INSERT INTO packing_item (trip_id, master_id, name, category, audience,"
+                       " condition, qty) VALUES (?, ?, ?, ?, ?, ?, ?)", (trip["id"], mid, *values))
+    for mid, r in existing.items():
+        if mid not in wanted and not r["checked"]:
+            db.execute("DELETE FROM packing_item WHERE id = ?", (r["id"],))
+
+
+def packing_view(trip, plist):
+    rows = [dict(r) for r in get_db().execute(
+        "SELECT * FROM packing_item WHERE trip_id = ?", (trip["id"],))]
+    cat_order = {c: n for n, c in enumerate(PACK_CATEGORIES)}
+    rows.sort(key=lambda r: (cat_order.get(r["category"], 99), r["name"].lower()))
+    shown = [r for r in rows if not r["removed"]]
+    groups = [(key, label, [r for r in shown if r["audience"] == key])
+              for key, label in AUDIENCES.items()]
+    try:
+        wx = json.loads(plist["weather_json"]) if plist["weather_json"] else None
+    except ValueError:
+        wx = None
+    return {
+        "groups": [g for g in groups if g[2]],
+        "removed": [r for r in rows if r["removed"]],
+        "done": sum(1 for r in shown if r["checked"]),
+        "total": len(shown),
+        "weather": wx,
+        "active": active_conditions(plist),
+        "auto": {c for c in plist["auto_conditions"].split(",") if c},
+        "days": trip_days(trip),
+    }
+
+
+def packing_item_row(pid):
+    return row_or_404("SELECT * FROM packing_item WHERE id = ?", (pid,))
 
 
 # ---------------------------------------------------------------- app
@@ -290,6 +440,7 @@ def create_app(test_config=None):
         APP_USER=os.environ.get("APP_USER", ""),
         APP_PASSWORD=os.environ.get("APP_PASSWORD", ""),
         SEED_STARTER=os.environ.get("SEED_STARTER", "1") != "0",
+        WEATHER_GET=weather.http_get_json,  # tests swap this for a fake
     )
     if test_config:
         app.config.update(test_config)
@@ -310,7 +461,9 @@ def create_app(test_config=None):
 
     @app.context_processor
     def globals_():
-        return {"CATEGORIES": CATEGORIES, "CURRENCIES": CURRENCIES}
+        return {"CATEGORIES": CATEGORIES, "CURRENCIES": CURRENCIES, "AUDIENCES": AUDIENCES,
+                "PACK_CATEGORIES": PACK_CATEGORIES, "CONDITIONS": weather.CONDITIONS,
+                "WEATHER_CONDITIONS": weather.WEATHER_CONDITIONS}
 
     with app.app_context():
         init_db(seed_starter=app.config["SEED_STARTER"])
@@ -453,14 +606,16 @@ def create_app(test_config=None):
         if not title:
             raise ValueError("Please give it a title")
         nights = parse_nights(request.form.get("nights")) if kind == "stop" else None
-        return kind, title, nights, int(bool(request.form.get("is_placeholder"))), form_text("notes")
+        place = form_text("weather_place") if kind == "stop" else ""
+        return (kind, title, nights, int(bool(request.form.get("is_placeholder"))),
+                form_text("notes"), place)
 
     @app.route("/trip/<int:trip_id>/item/new", methods=["GET", "POST"])
     def item_new(trip_id):
         trip = load_trip(trip_id)
         if request.method == "POST":
             try:
-                kind, title, nights, placeholder, notes = item_form_values()
+                kind, title, nights, placeholder, notes, place = item_form_values()
                 after = int(request.form.get("after", len(trip["items"])))
             except ValueError as e:
                 flash(str(e), "error")
@@ -469,9 +624,9 @@ def create_app(test_config=None):
             db.execute("UPDATE item SET position = position + 1 WHERE trip_id = ? AND position > ?",
                        (trip_id, after))
             item_id = db.execute(
-                "INSERT INTO item (trip_id, position, kind, title, nights, is_placeholder, notes)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (trip_id, after + 1, kind, title, nights, placeholder, notes)).lastrowid
+                "INSERT INTO item (trip_id, position, kind, title, nights, is_placeholder, notes,"
+                " weather_place) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (trip_id, after + 1, kind, title, nights, placeholder, notes, place)).lastrowid
             renumber(trip_id)
             db.commit()
             flash("Added. Now add one or more options with their cost.")
@@ -492,13 +647,14 @@ def create_app(test_config=None):
         item = next(i for i in trip["items"] if i["id"] == item_id)
         if request.method == "POST":
             try:
-                kind, title, nights, placeholder, notes = item_form_values()
+                kind, title, nights, placeholder, notes, place = item_form_values()
             except ValueError as e:
                 flash(str(e), "error")
                 return render_template("item_form.html", trip=trip, item={**item, **request.form}, new=False)
             db = get_db()
-            db.execute("UPDATE item SET kind = ?, title = ?, nights = ?, is_placeholder = ?, notes = ?"
-                       " WHERE id = ?", (kind, title, nights, placeholder, notes, item_id))
+            db.execute("UPDATE item SET kind = ?, title = ?, nights = ?, is_placeholder = ?, notes = ?,"
+                       " weather_place = ? WHERE id = ?",
+                       (kind, title, nights, placeholder, notes, place, item_id))
             db.commit()
             return redirect(url_for("item_view", item_id=item_id))
         return render_template("item_form.html", trip=trip, item=item, new=False)
@@ -642,6 +798,181 @@ def create_app(test_config=None):
         db.commit()
         flash("Option removed.")
         return redirect(url_for("item_view", item_id=row["item_id"]))
+
+    # ------------------------------------------------------------ packing
+
+    def lookup_weather(trip):
+        """Returns (weather dict or None, conditions to use, message or None)."""
+        stops = stops_with_dates(trip)
+        if not trip["start_date"]:
+            return None, list(weather.WEATHER_CONDITIONS), (
+                "No start date on this trip, so the weather can't be looked up. The list covers"
+                " every kind of weather for now; add a start date under Edit trip, or untick"
+                " what won't apply.")
+        if not stops:
+            return None, list(weather.WEATHER_CONDITIONS), "No stops to look up the weather for."
+        wx = weather.trip_weather(stops, get=app.config["WEATHER_GET"])
+        if not wx["ok"]:
+            return wx, list(weather.WEATHER_CONDITIONS), (
+                "Couldn't get the weather right now, so the list covers every kind of weather."
+                " Try again later, or untick what won't apply.")
+        msg = None
+        if any(s["error"] for s in wx["stops"]):
+            msg = "Some stops had no weather; see below. The list is based on the others."
+        return wx, wx["conditions"], msg
+
+    @app.get("/trip/<int:trip_id>/packing")
+    def packing(trip_id):
+        trip = load_trip(trip_id)
+        plist = get_packing_list(trip_id)
+        if plist is None:
+            return render_template("packing_start.html", trip=trip,
+                                   stops=stops_with_dates(trip))
+        sync_packing(trip, plist)  # picks up settings, nights and laundry changes
+        get_db().commit()
+        return render_template("packing.html", trip=trip, plist=plist, view=packing_view(trip, plist),
+                               describe=weather.describe)
+
+    @app.post("/trip/<int:trip_id>/packing/weather")
+    def packing_weather(trip_id):
+        trip = load_trip(trip_id)
+        wx, conds, msg = lookup_weather(trip)
+        db = get_db()
+        values = (",".join(conds), ",".join(conds) if wx and wx["ok"] else "",
+                  json.dumps(wx) if wx else "", datetime.now().strftime("%Y-%m-%d %H:%M"))
+        if get_packing_list(trip_id) is None:
+            db.execute("INSERT INTO packing_list (trip_id, conditions, auto_conditions, weather_json,"
+                       " weather_at) VALUES (?, ?, ?, ?, ?)", (trip_id, *values))
+        else:
+            db.execute("UPDATE packing_list SET conditions = ?, auto_conditions = ?, weather_json = ?,"
+                       " weather_at = ? WHERE trip_id = ?", (*values, trip_id))
+        sync_packing(trip, get_packing_list(trip_id))
+        db.commit()
+        flash(msg or "Weather checked and list updated.", "error" if msg else "message")
+        return redirect(url_for("packing", trip_id=trip_id))
+
+    @app.post("/trip/<int:trip_id>/packing/options")
+    def packing_options(trip_id):
+        trip = load_trip(trip_id)
+        plist = get_packing_list(trip_id) or abort(404)
+        conds = [c for c in weather.WEATHER_CONDITIONS if request.form.get(f"cond_{c}")]
+        try:
+            laundry_days = max(1, min(30, int(request.form.get("laundry_days") or 4)))
+        except ValueError:
+            laundry_days = plist["laundry_days"]
+        db = get_db()
+        db.execute("UPDATE packing_list SET conditions = ?, laundry = ?, laundry_days = ?"
+                   " WHERE trip_id = ?",
+                   (",".join(conds), int(bool(request.form.get("laundry"))), laundry_days, trip_id))
+        sync_packing(trip, get_packing_list(trip_id))
+        db.commit()
+        return redirect(url_for("packing", trip_id=trip_id))
+
+    @app.post("/trip/<int:trip_id>/packing/add")
+    def packing_add(trip_id):
+        row_or_404("SELECT trip_id FROM packing_list WHERE trip_id = ?", (trip_id,))
+        name = form_text("name")
+        audience = request.form.get("audience", "everyone")
+        if name:
+            db = get_db()
+            db.execute("INSERT INTO packing_item (trip_id, name, category, audience) VALUES (?, ?, ?, ?)",
+                       (trip_id, name, "other", audience if audience in AUDIENCES else "everyone"))
+            db.commit()
+        return redirect(url_for("packing", trip_id=trip_id) + f"#aud-{audience}")
+
+    @app.post("/trip/<int:trip_id>/packing/untick")
+    def packing_untick(trip_id):
+        db = get_db()
+        db.execute("UPDATE packing_item SET checked = 0 WHERE trip_id = ?", (trip_id,))
+        db.commit()
+        return redirect(url_for("packing", trip_id=trip_id))
+
+    @app.post("/packing/item/<int:pid>/<action>")
+    def packing_item(pid, action):
+        row = packing_item_row(pid)
+        db = get_db()
+        if action == "toggle":
+            db.execute("UPDATE packing_item SET checked = 1 - checked WHERE id = ?", (pid,))
+        elif action == "remove":
+            if row["master_id"] is None:
+                db.execute("DELETE FROM packing_item WHERE id = ?", (pid,))
+            else:
+                db.execute("UPDATE packing_item SET removed = 1 WHERE id = ?", (pid,))
+        elif action == "restore":
+            db.execute("UPDATE packing_item SET removed = 0 WHERE id = ?", (pid,))
+        else:
+            abort(404)
+        db.commit()
+        if request.headers.get("X-Requested-With") == "fetch":
+            counts = db.execute(
+                "SELECT COALESCE(SUM(checked), 0) AS done, COUNT(*) AS total FROM packing_item"
+                " WHERE trip_id = ? AND removed = 0", (row["trip_id"],)).fetchone()
+            checked = db.execute("SELECT checked FROM packing_item WHERE id = ?", (pid,)).fetchone()
+            return {"checked": bool(checked and checked["checked"]),
+                    "done": counts["done"], "total": counts["total"]}
+        return redirect(url_for("packing", trip_id=row["trip_id"]) + f"#p-{pid}")
+
+    # ------------------------------------------------------------ settings
+
+    def master_values(name, category, audience, condition, per_day):
+        return (name.strip(),
+                category if category in PACK_CATEGORIES else "other",
+                audience if audience in AUDIENCES else "everyone",
+                condition if condition in weather.CONDITIONS else "always",
+                1 if per_day == "1" else 0)
+
+    @app.route("/settings/packing", methods=["GET", "POST"])
+    def settings_packing():
+        db = get_db()
+        if request.method == "POST":
+            f = request.form
+            for m in db.execute("SELECT id FROM packing_master").fetchall():
+                mid = m["id"]
+                if f"name_{mid}" not in f:
+                    continue
+                values = master_values(f.get(f"name_{mid}", ""), f.get(f"cat_{mid}"),
+                                       f.get(f"aud_{mid}"), f.get(f"cond_{mid}"), f.get(f"perday_{mid}"))
+                if f.get(f"del_{mid}") or not values[0]:
+                    db.execute("DELETE FROM packing_master WHERE id = ?", (mid,))
+                else:
+                    db.execute("UPDATE packing_master SET name = ?, category = ?, audience = ?,"
+                               " condition = ?, per_day = ? WHERE id = ?", (*values, mid))
+            pos = (db.execute("SELECT COALESCE(MAX(position), 0) FROM packing_master").fetchone()[0])
+            for row in zip(f.getlist("new_name"), f.getlist("new_category"), f.getlist("new_audience"),
+                           f.getlist("new_condition"), f.getlist("new_per_day")):
+                values = master_values(*row)
+                if values[0]:
+                    pos += 1
+                    db.execute("INSERT INTO packing_master (name, category, audience, condition, per_day,"
+                               " position) VALUES (?, ?, ?, ?, ?, ?)", (*values, pos))
+            db.commit()
+            flash("Packing list saved. Trip lists pick up the changes when you open them.")
+            return redirect(url_for("settings_packing"))
+        masters = [dict(r) for r in db.execute("SELECT * FROM packing_master")]
+        cat_order = {c: n for n, c in enumerate(PACK_CATEGORIES)}
+        masters.sort(key=lambda r: (cat_order.get(r["category"], 99), r["position"], r["id"]))
+        groups = [(key, label, [m for m in masters if m["audience"] == key])
+                  for key, label in AUDIENCES.items()]
+        return render_template("settings_packing.html", groups=groups)
+
+    @app.post("/settings/packing/defaults")
+    def settings_packing_defaults():
+        db = get_db()
+        have = {(r["name"].lower(), r["audience"]) for r in db.execute(
+            "SELECT name, audience FROM packing_master")}
+        pos = db.execute("SELECT COALESCE(MAX(position), 0) FROM packing_master").fetchone()[0]
+        added = 0
+        for name, category, audience, condition, per_day in seed.DEFAULT_PACKING:
+            if (name.lower(), audience) not in have:
+                pos += 1
+                added += 1
+                db.execute("INSERT INTO packing_master (name, category, audience, condition, per_day,"
+                           " position) VALUES (?, ?, ?, ?, ?, ?)",
+                           (name, category, audience, condition, per_day, pos))
+        db.commit()
+        flash(f"Added {added} default item{'s' if added != 1 else ''} back." if added
+              else "All default items are already there.")
+        return redirect(url_for("settings_packing"))
 
     return app
 
