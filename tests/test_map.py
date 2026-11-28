@@ -41,10 +41,10 @@ def edit_trip(client, **extra):
                                       **extra})
 
 
-def test_map_page_before_drawing(tmp_path):
+def test_map_draws_itself_on_first_visit(tmp_path):
     client = make(tmp_path, geo_get()).test_client()
     html = client.get("/trip/1/map").get_data(as_text=True)
-    assert "Draw the map" in html
+    assert "<svg" in html and "Refresh weather" in html
     assert "no start date yet" in html
     assert "Starting and ending at Switzerland" in html  # guessed from the first leg
     assert 'href="/trip/1/map"' in client.get("/trip/1").get_data(as_text=True)
@@ -70,7 +70,7 @@ def test_draw_map_with_temperatures(tmp_path):
                                       "weather_place": "Palermo"})
     html = client.post("/trip/1/map", follow_redirects=True).get_data(as_text=True)
     svg = html.split("<svg")[1].split("</svg>")[0]
-    assert "Map drawn with temperatures" in html
+    assert "Weather checked again" in html
     assert "8–16°" in svg        # Genoa
     assert "14–22°" in svg       # Palermo
     assert "Stop 6 (TBD) ?" in svg  # guessed position, shown with a question mark
@@ -78,10 +78,34 @@ def test_draw_map_with_temperatures(tmp_path):
     assert 'class="land visited"' in svg and "<title>Italy</title>" in svg
     assert svg.count('class="stop home') == 1  # start and end share one dot
     assert "Typically" in html and "Palermo" in html
-    assert "changed since" not in html
-    # a change to the trip marks the map as out of date
-    client.post("/item/2/edit", data={"kind": "stop", "title": "Genoa", "nights": "2"})
-    assert "changed since" in client.get("/trip/1/map").get_data(as_text=True)
+    # opening the map again uses the saved lookup...
+    n = len(get.calls)
+    client.get("/trip/1/map")
+    assert len(get.calls) == n
+    # ...until the trip changes, then it looks things up again by itself
+    client.post("/item/4/edit", data={"kind": "stop", "title": "Sicily", "nights": "6",
+                                      "weather_place": "Palermo"})
+    client.get("/trip/1/map")
+    assert len(get.calls) > n
+
+
+def test_map_rechecks_daily_once_a_forecast_is_possible(tmp_path):
+    app = make(tmp_path, geo_get())
+    client = app.test_client()
+    with app.app_context():
+        trip = planner.load_trip(1)
+        today = date(2027, 6, 20)
+        trip["start_date"] = "2027-07-01"
+        saved = {"signature": planner.map_signature(trip), "made_at": "2027-06-20 08:00"}
+        assert not planner.map_needs_update(trip, saved, today)   # checked today
+        saved["made_at"] = "2027-06-19 08:00"
+        assert planner.map_needs_update(trip, saved, today)       # forecast window, new day
+        assert not planner.map_needs_update(trip, saved, date(2027, 5, 1))  # too early
+        assert not planner.map_needs_update(trip, saved, date(2027, 9, 1))  # trip is over
+        trip["start_date"] = None
+        saved["signature"] = planner.map_signature(trip)
+        assert not planner.map_needs_update(trip, saved, today)
+        assert planner.map_needs_update(trip, None, today)
 
 
 def test_map_survives_network_failure(tmp_path):

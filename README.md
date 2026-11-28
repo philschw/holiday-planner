@@ -32,8 +32,9 @@ guesses to be replaced with real prices.
   from the leg's From/To fields or its title ("Genoa to Palermo"). Stops still marked TBD get
   a guessed spot along the route. Home (start and end) comes from "Home" under
   Edit trip, or is guessed from the first leg ("Switzerland to Genoa").
-  "Draw the map" looks up places and weather online and saves the result; the
-  page says when the trip has changed since.
+  Places and weather are looked up online the first time the map is opened
+  and again only when the trip changes, or once a day when the trip is close
+  enough for a real forecast; "Refresh weather" checks again on demand.
 - **Settings** (`/settings/packing`): the master packing list. Each item has a
   category, who it's for (everyone, adults, kids), when it's needed (always,
   warm, cool, cold, rain) and whether it's one per day. Changes flow into every

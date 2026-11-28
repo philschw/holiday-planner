@@ -455,6 +455,20 @@ def map_signature(trip):
                        legs])
 
 
+def map_needs_update(trip, saved, today):
+    """True when the saved map is missing or out of date: the trip changed, or
+    the trip is now close enough for a forecast and it wasn't checked today."""
+    if not saved or saved["signature"] != map_signature(trip):
+        return True
+    try:
+        start = date.fromisoformat(trip["start_date"] or "")
+    except ValueError:
+        return False
+    end = start + timedelta(days=math.ceil(trip["nights"] or 0))
+    soon = start <= today + timedelta(days=weather.FORECAST_DAYS) and today <= end
+    return soon and saved["made_at"][:10] != today.isoformat()
+
+
 def get_trip_map(trip_id):
     row = get_db().execute("SELECT * FROM trip_map WHERE trip_id = ?", (trip_id,)).fetchone()
     if not row:
@@ -986,34 +1000,43 @@ def create_app(test_config=None):
                     p.update(lat=None, lon=None, text=f"'{p['query']}' is too far from the route")
         return {"points": points, "legs": legs}
 
+    def save_map(trip):
+        data = lookup_map(trip)
+        db = get_db()
+        db.execute("INSERT OR REPLACE INTO trip_map (trip_id, data_json, signature, made_at)"
+                   " VALUES (?, ?, ?, ?)", (trip["id"], json.dumps(data), map_signature(trip),
+                                            datetime.now().strftime("%Y-%m-%d %H:%M")))
+        db.commit()
+        return data
+
     @app.get("/trip/<int:trip_id>/map")
     def trip_map(trip_id):
+        """Shows the saved map; looks places and weather up again (a few seconds)
+        only when the trip changed since, or once a day when a real forecast
+        has become available for it."""
         trip = load_trip(trip_id)
         saved = get_trip_map(trip_id)
+        if map_needs_update(trip, saved, date.today()):
+            save_map(trip)
+            saved = get_trip_map(trip_id)
         drawn = tripmap.build_map(saved["data"]["points"], saved["data"]["legs"]) if saved else None
         return render_template("map.html", trip=trip, saved=saved, drawn=drawn,
-                               stale=bool(saved) and saved["signature"] != map_signature(trip),
                                home_guess=home_query(trip))
 
     @app.post("/trip/<int:trip_id>/map")
     def trip_map_refresh(trip_id):
         trip = load_trip(trip_id)
-        data = lookup_map(trip)
-        db = get_db()
-        db.execute("INSERT OR REPLACE INTO trip_map (trip_id, data_json, signature, made_at)"
-                   " VALUES (?, ?, ?, ?)", (trip_id, json.dumps(data), map_signature(trip),
-                                            datetime.now().strftime("%Y-%m-%d %H:%M")))
-        db.commit()
+        data = save_map(trip)
         known = [p for p in data["points"] if p["lat"] is not None]
         if not known:
             flash("Couldn't find any of the places, so there's no map yet. Check the internet"
                   " connection, or set a place on the stops.", "error")
         elif not trip["start_date"]:
-            flash("Map drawn. Add a start date under Edit trip to see temperatures.")
+            flash("Map updated. Add a start date under Edit trip to see temperatures.")
         elif not any(p.get("summary") for p in data["points"]):
-            flash("Map drawn, but the temperatures couldn't be looked up right now.", "error")
+            flash("Map updated, but the temperatures couldn't be looked up right now.", "error")
         else:
-            flash("Map drawn with temperatures for your dates.")
+            flash("Weather checked again.")
         return redirect(url_for("trip_map", trip_id=trip_id))
 
     # ------------------------------------------------------------ packing
