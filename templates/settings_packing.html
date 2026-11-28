@@ -1,9 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Packing settings{% endblock %}
 {% block main_class %}wide{% endblock %}
-{% block topnav %}
-  <nav><a href="{{ url_for('index') }}">← Trips</a></nav>
-{% endblock %}
 {% macro selects(prefix, m) %}
   <select name="{{ prefix }}cat{{ m.sfx }}" aria-label="Category">
     {% for c in PACK_CATEGORIES %}<option {{ 'selected' if m.category == c }}>{{ c }}</option>{% endfor %}

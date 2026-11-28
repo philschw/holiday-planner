@@ -1,11 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Packing · {{ trip.name }}{% endblock %}
-{% block topnav %}
-  <nav>
-    <a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a>
-    <a href="{{ url_for('settings_packing') }}">Settings</a>
-  </nav>
-{% endblock %}
 {% block content %}
 <h1>Packing list</h1>
 <p class="muted small">{{ trip.name }} · {{ view.days }} days{% if plist.laundry %} · laundry every {{ plist.laundry_days }} days{% endif %}</p>

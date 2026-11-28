@@ -1,11 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Map · {{ trip.name }}{% endblock %}
-{% block topnav %}
-  <nav>
-    <a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a>
-    <a href="{{ url_for('packing', trip_id=trip.id) }}">Packing</a>
-  </nav>
-{% endblock %}
 {% block content %}
 <h1>Route map</h1>
 <p class="muted small">
@@ -33,7 +27,7 @@
           {% if dot.kind == 'home' %}
             <path class="dot" d="M{{ dot.x - 8 }},{{ dot.y + 7 }} V{{ dot.y - 1 }} L{{ dot.x }},{{ dot.y - 8 }} L{{ dot.x + 8 }},{{ dot.y - 1 }} V{{ dot.y + 7 }} Z"/>
           {% else %}
-            <circle class="dot" cx="{{ dot.x }}" cy="{{ dot.y }}" r="{{ 6 if dot.guessed else 7 }}"/>
+            <circle class="dot" cx="{{ dot.x }}" cy="{{ dot.y }}" r="{{ 5 if dot.kind == 'via' else 6 if dot.guessed else 7 }}"/>
           {% endif %}
           <text class="name" x="{{ dot.lx }}" y="{{ dot.ly }}" text-anchor="{{ dot.anchor }}">{{ dot.label }}{% if dot.guessed %} ?{% endif %}</text>
           {% if dot.badge %}
@@ -46,6 +40,7 @@
     <figcaption class="map-legend small">
       <span><i class="line drive"></i>drive</span>
       <span><i class="line ferry"></i>ferry</span>
+      <span><i class="via-pin"></i>passing through</span>
       <span><i class="pin guessed"></i>place not decided</span>
       {% if d.sources %}
         <span class="bands">

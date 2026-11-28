@@ -1,13 +1,5 @@
 {% extends "base.html" %}
 {% block title %}{{ trip.name }}{% endblock %}
-{% block topnav %}
-  <nav>
-    <a href="{{ url_for('trip_summary', trip_id=trip.id) }}">Summary</a>
-    <a href="{{ url_for('trip_map', trip_id=trip.id) }}">Map</a>
-    <a href="{{ url_for('packing', trip_id=trip.id) }}">Packing</a>
-    <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Edit trip</a>
-  </nav>
-{% endblock %}
 {% block content %}
 <h1>{{ trip.name }}</h1>
 <p class="muted small">

@@ -1,8 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Packing · {{ trip.name }}{% endblock %}
-{% block topnav %}
-  <nav><a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a></nav>
-{% endblock %}
 {% block content %}
 <h1>Packing list</h1>
 <p>The app checks the weather for each stop, then builds a tick-box list

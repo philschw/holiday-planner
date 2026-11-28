@@ -153,3 +153,71 @@ def test_home_place_migrates_and_copies(tmp_path):
     with app2.app_context():
         homes = [r["home_place"] for r in planner.get_db().execute("SELECT home_place FROM trip")]
     assert homes == ["Bern", "Bern"]
+
+
+def ferry_trip(client):
+    """Philip's real plan: drive to Genoa, overnight ferry, a week in Sicily, back the same way."""
+    client.post("/trip/new", data={"name": "Ferry trip", "currency": "CHF", "budget": "2500",
+                                   "start_date": (date.today() + timedelta(days=200)).isoformat(),
+                                   "home_place": "Bern"})
+    trip_id = 2
+    for kind, title, extra in [
+        ("leg", "Switzerland to Genoa", {}),
+        ("leg", "Overnight ferry", {"from_place": "Genoa", "to_place": "Palermo"}),
+        ("stop", "Sicily", {"nights": "7", "weather_place": "Palermo"}),
+        ("leg", "Palermo to Genoa", {}),
+        ("leg", "Genoa to Switzerland", {}),
+    ]:
+        client.post(f"/trip/{trip_id}/item/new", data={"kind": kind, "title": title, **extra})
+    with client.application.app_context():
+        db = planner.get_db()
+        for leg in ("Overnight ferry", "Palermo to Genoa"):
+            item_id = db.execute("SELECT id FROM item WHERE title = ?", (leg,)).fetchone()["id"]
+            db.execute("INSERT INTO option (item_id, label, category, amount_cents, chosen)"
+                       " VALUES (?, 'Ferry', 'ferry', 50000, 1)", (item_id,))
+        db.commit()
+    return trip_id
+
+
+def test_leg_ends_show_as_pass_through_places(tmp_path):
+    app = make(tmp_path, geo_get())
+    client = app.test_client()
+    trip_id = ferry_trip(client)
+    with app.app_context():
+        points, legs = planner.map_route(planner.load_trip(trip_id))
+    assert [(p["kind"], p["title"]) for p in points] == [
+        ("home", "Home"), ("via", "Genoa"), ("stop", "Sicily"), ("via", "Genoa"), ("home", "Home")]
+    assert [leg["ferry"] for leg in legs] == [False, True, True, False]
+
+    html = client.post(f"/trip/{trip_id}/map", follow_redirects=True).get_data(as_text=True)
+    svg = html.split("<svg")[1].split("</svg>")[0]
+    assert svg.count('class="stop via') == 1   # Genoa once, used both ways
+    assert svg.count('class="stop home') == 1
+    assert "14–22°" in svg                     # Palermo weather on the Sicily stop
+    assert "passing through" in html
+
+
+def test_leg_ends_parsing():
+    assert planner.leg_ends("Switzerland to Genoa") == ("Switzerland", "Genoa")
+    assert planner.leg_ends("From Genoa to Palermo (ferry)") == ("Genoa", "Palermo (ferry)")
+    assert planner.leg_ends("Overnight ferry") == ("", "")
+    assert planner.leg_ends("Genoa to Sicily", to_place="Palermo") == ("Genoa", "Palermo")
+    assert planner.leg_ends("Genoa to Sicily", from_place="-") == ("", "Sicily")
+
+
+def test_unknown_pass_through_place_is_left_out(tmp_path):
+    client = make(tmp_path, geo_get()).test_client()
+    client.post("/trip/1/item/new", data={"kind": "leg", "title": "Somewhere odd to Genoa",
+                                          "after": "0"})
+    html = client.post("/trip/1/map", follow_redirects=True).get_data(as_text=True)
+    svg = html.split("<svg")[1].split("</svg>")[0]
+    assert "Somewhere odd" not in svg and "Genoa" in svg
+
+
+def test_leg_form_has_from_and_to(tmp_path):
+    client = make(tmp_path, geo_get()).test_client()
+    html = client.get("/item/3/edit").get_data(as_text=True)   # 'Genoa to Sicily'
+    assert 'name="from_place"' in html and 'placeholder="Genoa"' in html
+    client.post("/item/3/edit", data={"kind": "leg", "title": "Genoa to Sicily",
+                                      "to_place": "Palermo"})
+    assert 'value="Palermo"' in client.get("/item/3/edit").get_data(as_text=True)

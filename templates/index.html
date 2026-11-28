@@ -1,7 +1,4 @@
 {% extends "base.html" %}
-{% block topnav %}
-  <nav><a href="{{ url_for('settings_packing') }}">Settings</a></nav>
-{% endblock %}
 {% block content %}
 <h1>Trips</h1>
 {% for trip in trips %}

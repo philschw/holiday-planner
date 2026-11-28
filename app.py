@@ -105,6 +105,9 @@ def init_db(seed_starter=True):
                 db.execute(statement)
         if "weather_place" not in item_columns(db):
             db.execute("ALTER TABLE item ADD COLUMN weather_place TEXT NOT NULL DEFAULT ''")
+        for col in ("from_place", "to_place"):
+            if col not in item_columns(db):
+                db.execute(f"ALTER TABLE item ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         if "home_place" not in trip_columns(db):
             db.execute("ALTER TABLE trip ADD COLUMN home_place TEXT NOT NULL DEFAULT ''")
         already_seeded = db.execute("SELECT 1 FROM meta WHERE key = 'seeded'").fetchone()
@@ -331,7 +334,8 @@ def copy_trip(trip_id, new_name):
     new_items = [r["id"] for r in db.execute(
         "SELECT id FROM item WHERE trip_id = ? ORDER BY position, id", (new_id,))]
     for iid, old in zip(new_items, data["items"]):
-        db.execute("UPDATE item SET weather_place = ? WHERE id = ?", (old["weather_place"], iid))
+        db.execute("UPDATE item SET weather_place = ?, from_place = ?, to_place = ? WHERE id = ?",
+                   (old["weather_place"], old["from_place"], old["to_place"], iid))
     return new_id
 
 
@@ -344,46 +348,89 @@ def is_ferry(item):
     return bool(re.search(r"ferry|boat", (chosen or {}).get("label", "") or item["title"], re.I))
 
 
+def leg_ends(title, from_place="", to_place=""):
+    """Where a leg starts and ends, as typed: the From/To fields, else read from
+    the title ('Genoa to Palermo'). '-' means none. Returns (from, to)."""
+    m = re.match(r"\s*(?:from\s+)?(.+?)\s+to\s+(.+?)\s*$", title or "", re.I)
+    ends = [from_place or (m.group(1) if m else ""), to_place or (m.group(2) if m else "")]
+    return tuple("" if e.strip() == "-" else e.strip() for e in ends)
+
+
+def is_home_text(text):
+    return bool(re.search(r"\bhome\b", text or "", re.I))
+
+
 def home_query(trip):
     """Where the trip starts and ends: the trip's home place, else guessed from
     the first or last leg ('Switzerland to Genoa' -> 'Switzerland')."""
     if (trip.get("home_place") or "").strip():
         return weather.place_query(trip["home_place"])
     items = trip["items"]
-    if items and items[0]["kind"] == "leg":
-        m = re.match(r"\s*(?:from\s+)?(.+?)\s+to\s+", items[0]["title"], re.I)
-        if m:
-            return weather.place_query(m.group(1))
-    if items and items[-1]["kind"] == "leg":
-        m = re.search(r"\bto\s+(.+)$", items[-1]["title"], re.I)
-        if m:
-            return weather.place_query(m.group(1))
+    for item, end in ((items[0] if items else None, 0), (items[-1] if items else None, 1)):
+        if item and item["kind"] == "leg":
+            text = leg_ends(item["title"], item.get("from_place", ""), item.get("to_place", ""))[end]
+            if text and not is_home_text(text):
+                return weather.place_query(text)
     return None
 
 
+RANK = {"via": 1, "home": 2, "stop": 3}
+
+
 def map_route(trip):
-    """The route as points (home, stops, home) and the legs between them."""
+    """The route as points (home, leg ends, stops, home) and the legs between them.
+
+    A leg's start and end show up as small 'via' points, e.g. the ferry port
+    you drive to but don't stay at. Neighbouring points naming the same place
+    are merged, keeping the stop (or home) over a via point.
+    """
     home = home_query(trip)
     points, legs, ferry = [], [], False
 
+    def names(p):
+        return {n.lower() for n in (p["title"], p["query"] or "") if n} - {"home"} | (
+            {"home"} if p["kind"] == "home" else set())
+
     def add(point):
         nonlocal ferry
+        if points and names(points[-1]) & names(point):
+            if RANK[point["kind"]] > RANK[points[-1]["kind"]]:
+                points[-1] = point
+            return
         if points:
             legs.append({"ferry": ferry})
         ferry = False
         points.append(point)
 
+    def home_point():
+        return {"kind": "home", "title": "Home", "query": home, "item_id": None, "nights": None}
+
+    def via(text, item, at_home=False):
+        if at_home or is_home_text(text):
+            if home:
+                add(home_point())
+            return
+        query = weather.place_query(text)
+        if query:
+            add({"kind": "via", "title": query, "query": query, "item_id": item["id"],
+                 "nights": None})
+
     if home:
-        add({"kind": "home", "title": "Home", "query": home, "item_id": None, "nights": None})
-    for item in trip["items"]:
+        add(home_point())
+    items = trip["items"]
+    for n, item in enumerate(items):
         if item["kind"] == "leg":
+            start, end = leg_ends(item["title"], item.get("from_place", ""), item.get("to_place", ""))
+            # the trip leaves from home and comes back there, whatever the leg calls it
+            via(start, item, at_home=bool(home) and n == 0)
             ferry = ferry or is_ferry(item)
+            via(end, item, at_home=bool(home) and n == len(items) - 1)
             continue
         add({"kind": "stop", "title": item["title"], "item_id": item["id"],
              "nights": item["nights"], "placeholder": bool(item["is_placeholder"]),
              "query": weather.place_query(item.get("weather_place") or item["title"])})
     if home and len(points) > 1:
-        add({"kind": "home", "title": "Home", "query": home, "item_id": None, "nights": None})
+        add(home_point())
     return points, legs
 
 
@@ -539,7 +586,7 @@ def create_app(test_config=None):
     def globals_():
         return {"CATEGORIES": CATEGORIES, "CURRENCIES": CURRENCIES, "AUDIENCES": AUDIENCES,
                 "PACK_CATEGORIES": PACK_CATEGORIES, "CONDITIONS": weather.CONDITIONS,
-                "WEATHER_CONDITIONS": weather.WEATHER_CONDITIONS}
+                "WEATHER_CONDITIONS": weather.WEATHER_CONDITIONS, "leg_ends": leg_ends}
 
     with app.app_context():
         init_db(seed_starter=app.config["SEED_STARTER"])
@@ -683,15 +730,16 @@ def create_app(test_config=None):
             raise ValueError("Please give it a title")
         nights = parse_nights(request.form.get("nights")) if kind == "stop" else None
         place = form_text("weather_place") if kind == "stop" else ""
+        ends = (form_text("from_place"), form_text("to_place")) if kind == "leg" else ("", "")
         return (kind, title, nights, int(bool(request.form.get("is_placeholder"))),
-                form_text("notes"), place)
+                form_text("notes"), place, *ends)
 
     @app.route("/trip/<int:trip_id>/item/new", methods=["GET", "POST"])
     def item_new(trip_id):
         trip = load_trip(trip_id)
         if request.method == "POST":
             try:
-                kind, title, nights, placeholder, notes, place = item_form_values()
+                kind, title, nights, placeholder, notes, place, from_p, to_p = item_form_values()
                 after = int(request.form.get("after", len(trip["items"])))
             except ValueError as e:
                 flash(str(e), "error")
@@ -701,8 +749,9 @@ def create_app(test_config=None):
                        (trip_id, after))
             item_id = db.execute(
                 "INSERT INTO item (trip_id, position, kind, title, nights, is_placeholder, notes,"
-                " weather_place) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (trip_id, after + 1, kind, title, nights, placeholder, notes, place)).lastrowid
+                " weather_place, from_place, to_place) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (trip_id, after + 1, kind, title, nights, placeholder, notes, place, from_p, to_p)
+            ).lastrowid
             renumber(trip_id)
             db.commit()
             flash("Added. Now add one or more options with their cost.")
@@ -723,14 +772,14 @@ def create_app(test_config=None):
         item = next(i for i in trip["items"] if i["id"] == item_id)
         if request.method == "POST":
             try:
-                kind, title, nights, placeholder, notes, place = item_form_values()
+                kind, title, nights, placeholder, notes, place, from_p, to_p = item_form_values()
             except ValueError as e:
                 flash(str(e), "error")
                 return render_template("item_form.html", trip=trip, item={**item, **request.form}, new=False)
             db = get_db()
             db.execute("UPDATE item SET kind = ?, title = ?, nights = ?, is_placeholder = ?, notes = ?,"
-                       " weather_place = ? WHERE id = ?",
-                       (kind, title, nights, placeholder, notes, place, item_id))
+                       " weather_place = ?, from_place = ?, to_place = ? WHERE id = ?",
+                       (kind, title, nights, placeholder, notes, place, from_p, to_p, item_id))
             db.commit()
             return redirect(url_for("item_view", item_id=item_id))
         return render_template("item_form.html", trip=trip, item=item, new=False)

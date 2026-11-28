@@ -1,8 +1,5 @@
 {% extends "base.html" %}
 {% block title %}{{ item.title }}{% endblock %}
-{% block topnav %}
-  <nav><a href="{{ url_for('trip_view', trip_id=trip.id) }}#item-{{ item.id }}">← {{ trip.name }}</a></nav>
-{% endblock %}
 {% block content %}
 <p class="kicker">{{ 'Stop' if item.kind == 'stop' else 'Leg' }}{% if item.is_placeholder %} · <span class="badge">estimate</span>{% endif %}</p>
 <h1>{{ item.title }}</h1>
