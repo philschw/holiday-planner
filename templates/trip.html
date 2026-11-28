@@ -3,6 +3,7 @@
 {% block topnav %}
   <nav>
     <a href="{{ url_for('trip_summary', trip_id=trip.id) }}">Summary</a>
+    <a href="{{ url_for('trip_map', trip_id=trip.id) }}">Map</a>
     <a href="{{ url_for('packing', trip_id=trip.id) }}">Packing</a>
     <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Edit trip</a>
   </nav>
@@ -50,6 +51,7 @@
   <a class="btn primary" href="{{ url_for('item_new', trip_id=trip.id, kind='leg') }}">+ Leg</a>
   <a class="btn" href="{{ url_for('trip_summary', trip_id=trip.id) }}">Summary</a>
   <a class="btn" href="{{ url_for('packing', trip_id=trip.id) }}">Packing list</a>
+  <a class="btn" href="{{ url_for('trip_map', trip_id=trip.id) }}">Map</a>
 </div>
 {% if trip.notes %}<p class="notes">{{ trip.notes }}</p>{% endif %}
 {% endblock %}

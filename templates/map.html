@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Map · {{ trip.name }}{% endblock %}
+{% block topnav %}
+  <nav>
+    <a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a>
+    <a href="{{ url_for('packing', trip_id=trip.id) }}">Packing</a>
+  </nav>
+{% endblock %}
+{% block content %}
+<h1>Route map</h1>
+<p class="muted small">
+  {{ trip.name }}{% if trip.start_date %} · from {{ trip.start_date }}{% endif %}
+  {% if saved %} · drawn {{ saved.made_at }}{% endif %}
+</p>
+
+{% if stale %}
+  <p class="flash">The trip has changed since this map was drawn.</p>
+{% endif %}
+
+{% if drawn %}
+  {% set d = drawn %}
+  <figure class="trip-map {{ 'with-outline' if d.outline }}">
+    <svg viewBox="0 0 {{ d.width }} {{ d.height }}" role="img"
+         aria-label="Stylized map of the route of {{ trip.name }}">
+      <rect class="sea" width="{{ d.width }}" height="{{ d.height }}" rx="14"/>
+      {% for path in d.land %}<path class="land" d="{{ path }}"/>{% endfor %}
+      {% for seg in d.segments %}
+        <path class="route {{ 'ferry' if seg.ferry else 'drive' }} {{ 'guessed' if seg.guessed }}" d="{{ seg.d }}"/>
+      {% endfor %}
+      {% for dot in d.dots %}
+        <g class="stop {{ dot.kind }} {{ 'guessed' if dot.guessed }}">
+          {% if dot.kind == 'home' %}
+            <path class="dot" d="M{{ dot.x - 8 }},{{ dot.y + 7 }} V{{ dot.y - 1 }} L{{ dot.x }},{{ dot.y - 8 }} L{{ dot.x + 8 }},{{ dot.y - 1 }} V{{ dot.y + 7 }} Z"/>
+          {% else %}
+            <circle class="dot" cx="{{ dot.x }}" cy="{{ dot.y }}" r="{{ 6 if dot.guessed else 7 }}"/>
+          {% endif %}
+          <text class="name" x="{{ dot.lx }}" y="{{ dot.ly }}" text-anchor="{{ dot.anchor }}">{{ dot.label }}{% if dot.guessed %} ?{% endif %}</text>
+          {% if dot.badge %}
+            <rect class="badge" x="{{ dot.bx }}" y="{{ dot.by }}" width="{{ dot.bw }}" height="25" rx="12.5" fill="{{ dot.colour }}"/>
+            <text class="temp" x="{{ dot.bx + dot.bw / 2 }}" y="{{ dot.by + 17.5 }}" text-anchor="middle">{{ dot.badge }}</text>
+          {% endif %}
+        </g>
+      {% endfor %}
+    </svg>
+    <figcaption class="map-legend small">
+      <span><i class="line drive"></i>drive</span>
+      <span><i class="line ferry"></i>ferry</span>
+      <span><i class="pin guessed"></i>place not decided</span>
+      {% if d.sources %}
+        <span class="bands">
+          {% for colour, name in d.bands %}<i class="chip" style="background: {{ colour }}"></i>{% endfor %}
+          cold → hot
+        </span>
+      {% endif %}
+    </figcaption>
+  </figure>
+  <p class="muted small">
+    Not to scale and not accurate, just a sketch of the route.
+    {% if 'forecast' in d.sources and 'typical' in d.sources %}
+      Temperatures are the forecast where it's available, otherwise typical lows and highs for the same dates in past years.
+    {% elif 'forecast' in d.sources %}
+      Temperatures are the forecast lows and highs for your dates.
+    {% elif d.sources %}
+      Temperatures are typical lows and highs for the same dates in past years.
+    {% endif %}
+  </p>
+
+  <ul class="wx-list card">
+    {% for p in saved.data.points if p.kind == 'stop' %}
+      <li>
+        <strong>{{ p.title }}</strong>
+        <span class="muted small">
+          {% if p.start %}{{ p.start[8:10] }}.{{ p.start[5:7] }}.–{{ p.end[8:10] }}.{{ p.end[5:7] }}.{% endif %}
+          {% if p.place %} · {{ p.place }}{% endif %}
+        </span>
+        {% if p.text %}<br><span class="{{ 'neg' if not p.summary and p.query and trip.start_date }}">{{ p.text }}</span>{% endif %}
+        {% if p.item_id and p.query and not p.lat %} · <a href="{{ url_for('item_edit', item_id=p.item_id) }}">set a place</a>{% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+{% elif saved %}
+  <p class="card">None of the places could be found, so there's nothing to draw yet.
+    Set a place on the stops (e.g. Palermo for a stop called Sicily), then try again.</p>
+{% else %}
+  <p class="card">
+    Draw a simple map of the route with a dot for each stop and its temperatures for your dates.
+    {% if not trip.start_date %}
+      <br><span class="muted small">There's no start date yet, so the map won't have temperatures.
+      <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Add one</a>.</span>
+    {% endif %}
+  </p>
+{% endif %}
+
+{% if not trip.home_place %}
+  <p class="muted small">
+    {% if home_guess %}Starting and ending at {{ home_guess }}, from the first leg.{% else %}No home set.{% endif %}
+    Set your own under <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Edit trip</a>.
+  </p>
+{% endif %}
+
+<form method="post" action="{{ url_for('trip_map_refresh', trip_id=trip.id) }}" class="actions">
+  <button class="btn primary">{{ 'Draw the map again' if saved else 'Draw the map' }}</button>
+  <span class="muted small">Looks up the places and weather online, takes a few seconds.</span>
+</form>
+{% endblock %}

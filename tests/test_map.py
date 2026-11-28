@@ -1,0 +1,138 @@
+from datetime import date, timedelta
+
+import app as planner
+import tripmap
+import weather
+
+PLACES = {"Switzerland": (46.8, 8.2), "Bern": (46.95, 7.45), "Genoa": (44.41, 8.93),
+          "Sicily": (37.6, 14.0), "Palermo": (38.12, 13.36), "Naples": (40.85, 14.27)}
+
+
+def geo_get(temps=None, down=False):
+    """Fake Open-Meteo: real-ish coordinates per place, warmer further south."""
+    calls = []
+
+    def get(url, params):
+        calls.append((url, params))
+        if down:
+            raise OSError("no network")
+        if url == weather.GEOCODE_URL:
+            if params["name"] not in PLACES:
+                return {}
+            lat, lon = PLACES[params["name"]]
+            return {"results": [{"name": params["name"], "country": "Italy",
+                                 "latitude": lat, "longitude": lon}]}
+        n = (date.fromisoformat(params["end_date"]) - date.fromisoformat(params["start_date"])).days + 1
+        hi = 60 - params["latitude"]  # Genoa ~16, Sicily ~22
+        return {"daily": {"temperature_2m_max": [hi] * n, "temperature_2m_min": [hi - 8] * n,
+                          "precipitation_sum": [0.0] * n}}
+
+    get.calls = calls
+    return get
+
+
+def make(tmp_path, get):
+    return planner.create_app({"DB_PATH": str(tmp_path / "p.db"), "BACKUP_MINUTES": 0,
+                               "WEATHER_GET": get})
+
+
+def edit_trip(client, **extra):
+    client.post("/trip/1/edit", data={"name": "Sicily 2027", "currency": "CHF", "budget": "2500",
+                                      **extra})
+
+
+def test_map_page_before_drawing(tmp_path):
+    client = make(tmp_path, geo_get()).test_client()
+    html = client.get("/trip/1/map").get_data(as_text=True)
+    assert "Draw the map" in html
+    assert "no start date yet" in html
+    assert "Starting and ending at Switzerland" in html  # guessed from the first leg
+    assert 'href="/trip/1/map"' in client.get("/trip/1").get_data(as_text=True)
+
+
+def test_draw_map_without_dates_has_no_temperatures(tmp_path):
+    get = geo_get()
+    client = make(tmp_path, get).test_client()
+    resp = client.post("/trip/1/map", follow_redirects=True)
+    html = resp.get_data(as_text=True)
+    assert "Add a start date" in html
+    assert "<svg" in html and "Genoa" in html and "°" not in html.split("<svg")[1].split("</svg>")[0]
+    assert all(url == weather.GEOCODE_URL for url, _ in get.calls)
+
+
+def test_draw_map_with_temperatures(tmp_path):
+    get = geo_get()
+    app = make(tmp_path, get)
+    client = app.test_client()
+    start = date.today() + timedelta(days=120)
+    edit_trip(client, start_date=start.isoformat(), home_place="Bern")
+    client.post("/item/4/edit", data={"kind": "stop", "title": "Sicily", "nights": "7",
+                                      "weather_place": "Palermo"})
+    html = client.post("/trip/1/map", follow_redirects=True).get_data(as_text=True)
+    svg = html.split("<svg")[1].split("</svg>")[0]
+    assert "Map drawn with temperatures" in html
+    assert "8–16°" in svg        # Genoa
+    assert "14–22°" in svg       # Palermo
+    assert "Stop 6 (TBD) ?" in svg  # guessed position, shown with a question mark
+    assert 'class="route ferry' in svg
+    assert 'class="land"' in svg  # inside the sketched area
+    assert svg.count('class="stop home') == 1  # start and end share one dot
+    assert "Typically" in html and "Palermo" in html
+    assert "changed since" not in html
+    # a change to the trip marks the map as out of date
+    client.post("/item/2/edit", data={"kind": "stop", "title": "Genoa", "nights": "2"})
+    assert "changed since" in client.get("/trip/1/map").get_data(as_text=True)
+
+
+def test_map_survives_network_failure(tmp_path):
+    client = make(tmp_path, geo_get(down=True)).test_client()
+    edit_trip(client, start_date="2027-07-01")
+    html = client.post("/trip/1/map", follow_redirects=True).get_data(as_text=True)
+    assert "find any of the places" in html
+    assert "<svg" not in html
+
+
+def test_home_guess_and_ferry_detection(tmp_path):
+    app = make(tmp_path, geo_get())
+    with app.app_context():
+        trip = planner.load_trip(1)
+        assert planner.home_query(trip) == "Switzerland"
+        points, legs = planner.map_route(trip)
+        assert [p["title"] for p in points][:3] == ["Home", "Genoa", "Sicily"]
+        assert points[-1]["kind"] == "home"
+        assert [leg["ferry"] for leg in legs] == [False, True, True, False, False, False]
+        trip["home_place"] = "Bern"
+        assert planner.home_query(trip) == "Bern"
+
+
+def test_build_map_layout():
+    pts = [{"kind": "home", "title": "Home", "lat": 46.9, "lon": 7.4},
+           {"kind": "stop", "title": "Genoa", "lat": 44.4, "lon": 8.9,
+            "summary": {"min_avg": 20, "max_avg": 29}},
+           {"kind": "stop", "title": "Somewhere", "lat": None, "lon": None},
+           {"kind": "home", "title": "Home", "lat": 46.9, "lon": 7.4}]
+    d = tripmap.build_map(pts, [{"ferry": False}, {"ferry": True}, {"ferry": False}])
+    assert len(d["dots"]) == 3 and len(d["segments"]) == 3
+    genoa = d["dots"][1]
+    assert genoa["badge"] == "20–29°" and genoa["band"] == "hot"
+    assert d["dots"][2]["guessed"]
+    for dot in d["dots"]:
+        assert 0 <= dot["x"] <= d["width"] and 0 <= dot["y"] <= d["height"]
+    assert tripmap.build_map([{"kind": "stop", "title": "X", "lat": None, "lon": None}], []) is None
+
+
+def test_outline_only_near_the_mediterranean():
+    pts = [{"kind": "stop", "title": "Oslo", "lat": 59.9, "lon": 10.7},
+           {"kind": "stop", "title": "Bergen", "lat": 60.4, "lon": 5.3}]
+    d = tripmap.build_map(pts, [{"ferry": False}])
+    assert not d["outline"] and d["land"] == []
+
+
+def test_home_place_migrates_and_copies(tmp_path):
+    client = make(tmp_path, geo_get()).test_client()
+    edit_trip(client, home_place="Bern")
+    client.post("/trip/1/copy")
+    app2 = make(tmp_path, geo_get())  # restart on the same database
+    with app2.app_context():
+        homes = [r["home_place"] for r in planner.get_db().execute("SELECT home_place FROM trip")]
+    assert homes == ["Bern", "Bern"]

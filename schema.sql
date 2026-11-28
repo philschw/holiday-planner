@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS trip (
     budget_cents INTEGER NOT NULL DEFAULT 0,
     start_date   TEXT,
     notes        TEXT    NOT NULL DEFAULT '',
+    home_place   TEXT    NOT NULL DEFAULT '',  -- where the trip starts and ends, for the map (v3)
     created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -89,3 +90,14 @@ CREATE TABLE IF NOT EXISTS packing_item (
     removed   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS packing_item_trip ON packing_item(trip_id);
+
+-- ------------------------------------------------------------ map (v3)
+
+-- Last drawn route map per trip: places, temperatures, and what the trip
+-- looked like then (signature) so the page can say when it's out of date.
+CREATE TABLE IF NOT EXISTS trip_map (
+    trip_id   INTEGER PRIMARY KEY REFERENCES trip(id) ON DELETE CASCADE,
+    data_json TEXT    NOT NULL,
+    signature TEXT    NOT NULL,
+    made_at   TEXT    NOT NULL
+);

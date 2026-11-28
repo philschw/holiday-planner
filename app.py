@@ -32,6 +32,7 @@ from flask import (
 )
 
 import seed
+import tripmap
 import weather
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -57,6 +58,10 @@ def close_db(_exc=None):
     db = g.pop("db", None)
     if db is not None:
         db.close()
+
+
+def trip_columns(db):
+    return {r["name"] for r in db.execute("PRAGMA table_info(trip)")}
 
 
 def item_columns(db):
@@ -100,6 +105,8 @@ def init_db(seed_starter=True):
                 db.execute(statement)
         if "weather_place" not in item_columns(db):
             db.execute("ALTER TABLE item ADD COLUMN weather_place TEXT NOT NULL DEFAULT ''")
+        if "home_place" not in trip_columns(db):
+            db.execute("ALTER TABLE trip ADD COLUMN home_place TEXT NOT NULL DEFAULT ''")
         already_seeded = db.execute("SELECT 1 FROM meta WHERE key = 'seeded'").fetchone()
         has_trips = db.execute("SELECT 1 FROM trip LIMIT 1").fetchone()
         if seed_starter and not already_seeded and not has_trips:
@@ -110,7 +117,7 @@ def init_db(seed_starter=True):
         if not packing_seeded and not has_master:
             seed.insert_packing_defaults(db)
         db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('packing_seeded', '1')")
-        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '2')")
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '3')")
         db.commit()
     except Exception:
         db.rollback()
@@ -313,6 +320,7 @@ def copy_trip(trip_id, new_name):
     }
     db = get_db()
     new_id = seed.insert_trip(db, copy)
+    db.execute("UPDATE trip SET home_place = ? WHERE id = ?", (data.get("home_place") or "", new_id))
     # keep links too, insert_trip doesn't know about them
     old_links = [o["link"] for i in data["items"] for o in i["options"]]
     new_ids = [r["id"] for r in db.execute(
@@ -325,6 +333,74 @@ def copy_trip(trip_id, new_name):
     for iid, old in zip(new_items, data["items"]):
         db.execute("UPDATE item SET weather_place = ? WHERE id = ?", (old["weather_place"], iid))
     return new_id
+
+
+# ---------------------------------------------------------------- map
+
+def is_ferry(item):
+    chosen = item.get("chosen")
+    if chosen and chosen["category"] == "ferry":
+        return True
+    return bool(re.search(r"ferry|boat", (chosen or {}).get("label", "") or item["title"], re.I))
+
+
+def home_query(trip):
+    """Where the trip starts and ends: the trip's home place, else guessed from
+    the first or last leg ('Switzerland to Genoa' -> 'Switzerland')."""
+    if (trip.get("home_place") or "").strip():
+        return weather.place_query(trip["home_place"])
+    items = trip["items"]
+    if items and items[0]["kind"] == "leg":
+        m = re.match(r"\s*(?:from\s+)?(.+?)\s+to\s+", items[0]["title"], re.I)
+        if m:
+            return weather.place_query(m.group(1))
+    if items and items[-1]["kind"] == "leg":
+        m = re.search(r"\bto\s+(.+)$", items[-1]["title"], re.I)
+        if m:
+            return weather.place_query(m.group(1))
+    return None
+
+
+def map_route(trip):
+    """The route as points (home, stops, home) and the legs between them."""
+    home = home_query(trip)
+    points, legs, ferry = [], [], False
+
+    def add(point):
+        nonlocal ferry
+        if points:
+            legs.append({"ferry": ferry})
+        ferry = False
+        points.append(point)
+
+    if home:
+        add({"kind": "home", "title": "Home", "query": home, "item_id": None, "nights": None})
+    for item in trip["items"]:
+        if item["kind"] == "leg":
+            ferry = ferry or is_ferry(item)
+            continue
+        add({"kind": "stop", "title": item["title"], "item_id": item["id"],
+             "nights": item["nights"], "placeholder": bool(item["is_placeholder"]),
+             "query": weather.place_query(item.get("weather_place") or item["title"])})
+    if home and len(points) > 1:
+        add({"kind": "home", "title": "Home", "query": home, "item_id": None, "nights": None})
+    return points, legs
+
+
+def map_signature(trip):
+    points, legs = map_route(trip)
+    return json.dumps([trip["start_date"], [(p["title"], p["query"], p["nights"]) for p in points],
+                       legs])
+
+
+def get_trip_map(trip_id):
+    row = get_db().execute("SELECT * FROM trip_map WHERE trip_id = ?", (trip_id,)).fetchone()
+    if not row:
+        return None
+    try:
+        return {**dict(row), "data": json.loads(row["data_json"])}
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------- packing
@@ -508,8 +584,8 @@ def create_app(test_config=None):
                 return render_template("trip_form.html", trip=request.form, new=True)
             db = get_db()
             trip_id = db.execute(
-                "INSERT INTO trip (name, currency, budget_cents, start_date, notes) VALUES (?, ?, ?, ?, ?)",
-                values).lastrowid
+                "INSERT INTO trip (name, currency, budget_cents, start_date, notes, home_place)"
+                " VALUES (?, ?, ?, ?, ?, ?)", values).lastrowid
             db.commit()
             flash("Trip created. Add the first stop or leg.")
             return redirect(url_for("trip_view", trip_id=trip_id))
@@ -523,7 +599,7 @@ def create_app(test_config=None):
         if currency not in CURRENCIES:
             currency = "CHF"
         return (name, currency, parse_amount(request.form.get("budget")),
-                form_text("start_date") or None, form_text("notes"))
+                form_text("start_date") or None, form_text("notes"), form_text("home_place"))
 
     @app.get("/trip/<int:trip_id>")
     def trip_view(trip_id):
@@ -540,8 +616,8 @@ def create_app(test_config=None):
                 return render_template("trip_form.html", trip={**trip, **request.form}, new=False)
             db = get_db()
             db.execute(
-                "UPDATE trip SET name = ?, currency = ?, budget_cents = ?, start_date = ?, notes = ?"
-                " WHERE id = ?", (*values, trip_id))
+                "UPDATE trip SET name = ?, currency = ?, budget_cents = ?, start_date = ?, notes = ?,"
+                " home_place = ? WHERE id = ?", (*values, trip_id))
             db.commit()
             return redirect(url_for("trip_view", trip_id=trip_id))
         trip["budget"] = money(trip["budget_cents"])
@@ -798,6 +874,72 @@ def create_app(test_config=None):
         db.commit()
         flash("Option removed.")
         return redirect(url_for("item_view", item_id=row["item_id"]))
+
+    # ------------------------------------------------------------ map
+
+    def lookup_map(trip):
+        """Find every point on the route and, with a start date, its weather."""
+        points, legs = map_route(trip)
+        get = app.config["WEATHER_GET"]
+        wx_by_item = {}
+        dated = [s for s in stops_with_dates(trip) if s["query"]]
+        if dated:
+            wx = weather.trip_weather(dated, get=get)
+            wx_by_item = {s["item_id"]: s for s in wx["stops"]}
+        places = {}
+        for p in points:
+            w = wx_by_item.get(p["item_id"])
+            if w and w["lat"] is not None:
+                p.update(lat=w["lat"], lon=w["lon"], place=w["place"], summary=w["summary"],
+                         source=w["source"], years=w["years"], start=w["start"], end=w["end"],
+                         text=w["text"])
+                continue
+            if p["query"] not in places:
+                places[p["query"]] = weather.locate(p["query"], get)
+            found = places[p["query"]]
+            p.update(lat=found["lat"] if found else None, lon=found["lon"] if found else None,
+                     place=found["label"] if found else None, summary=None, source=None)
+            if w:
+                p.update(start=w["start"], end=w["end"])
+            if not p["query"]:
+                p["text"] = "Place not decided yet"
+            elif not found:
+                p["text"] = f"Couldn't find '{p['query']}'"
+            elif w:
+                p["text"] = w["text"]
+            else:
+                p["text"] = None
+        return {"points": points, "legs": legs}
+
+    @app.get("/trip/<int:trip_id>/map")
+    def trip_map(trip_id):
+        trip = load_trip(trip_id)
+        saved = get_trip_map(trip_id)
+        drawn = tripmap.build_map(saved["data"]["points"], saved["data"]["legs"]) if saved else None
+        return render_template("map.html", trip=trip, saved=saved, drawn=drawn,
+                               stale=bool(saved) and saved["signature"] != map_signature(trip),
+                               home_guess=home_query(trip))
+
+    @app.post("/trip/<int:trip_id>/map")
+    def trip_map_refresh(trip_id):
+        trip = load_trip(trip_id)
+        data = lookup_map(trip)
+        db = get_db()
+        db.execute("INSERT OR REPLACE INTO trip_map (trip_id, data_json, signature, made_at)"
+                   " VALUES (?, ?, ?, ?)", (trip_id, json.dumps(data), map_signature(trip),
+                                            datetime.now().strftime("%Y-%m-%d %H:%M")))
+        db.commit()
+        known = [p for p in data["points"] if p["lat"] is not None]
+        if not known:
+            flash("Couldn't find any of the places, so there's no map yet. Check the internet"
+                  " connection, or set a place on the stops.", "error")
+        elif not trip["start_date"]:
+            flash("Map drawn. Add a start date under Edit trip to see temperatures.")
+        elif not any(p.get("summary") for p in data["points"]):
+            flash("Map drawn, but the temperatures couldn't be looked up right now.", "error")
+        else:
+            flash("Map drawn with temperatures for your dates.")
+        return redirect(url_for("trip_map", trip_id=trip_id))
 
     # ------------------------------------------------------------ packing
 
