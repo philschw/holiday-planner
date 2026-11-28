@@ -375,6 +375,7 @@ def home_query(trip):
 
 
 RANK = {"via": 1, "home": 2, "stop": 3}
+FAR_VIA_KM = 600  # a place guessed from a leg title further than this from the route is dropped
 
 
 def map_route(trip):
@@ -405,7 +406,7 @@ def map_route(trip):
     def home_point():
         return {"kind": "home", "title": "Home", "query": home, "item_id": None, "nights": None}
 
-    def via(text, item, at_home=False):
+    def via(text, item, at_home=False, typed=False):
         if at_home or is_home_text(text):
             if home:
                 add(home_point())
@@ -413,7 +414,7 @@ def map_route(trip):
         query = weather.place_query(text)
         if query:
             add({"kind": "via", "title": weather.place_name(query), "query": query, "item_id": item["id"],
-                 "nights": None})
+                 "nights": None, "typed": typed})
 
     if home:
         add(home_point())
@@ -422,9 +423,10 @@ def map_route(trip):
         if item["kind"] == "leg":
             start, end = leg_ends(item["title"], item.get("from_place", ""), item.get("to_place", ""))
             # the trip leaves from home and comes back there, whatever the leg calls it
-            via(start, item, at_home=bool(home) and n == 0)
+            via(start, item, at_home=bool(home) and n == 0, typed=bool(item.get("from_place")))
             ferry = ferry or is_ferry(item)
-            via(end, item, at_home=bool(home) and n == len(items) - 1)
+            via(end, item, at_home=bool(home) and n == len(items) - 1,
+                typed=bool(item.get("to_place")))
             continue
         add({"kind": "stop", "title": item["title"], "item_id": item["id"],
              "nights": item["nights"], "placeholder": bool(item["is_placeholder"]),
@@ -434,10 +436,37 @@ def map_route(trip):
     return points, legs
 
 
+def trip_anchor(trip, get):
+    """Roughly where the trip is (home, else its first stop), so that place
+    names are matched near it rather than on another continent."""
+    queries = [home_query(trip)] + [weather.place_query(i.get("weather_place") or i["title"])
+                                    for i in trip["items"] if i["kind"] == "stop"]
+    for q in queries:
+        if q and not is_home_text(q):
+            found = weather.locate(q, get)
+            if found:
+                return found["lat"], found["lon"]
+    return None
+
+
 def map_signature(trip):
     points, legs = map_route(trip)
     return json.dumps([trip["start_date"], [(p["title"], p["query"], p["nights"]) for p in points],
                        legs])
+
+
+def map_needs_update(trip, saved, today):
+    """True when the saved map is missing or out of date: the trip changed, or
+    the trip is now close enough for a forecast and it wasn't checked today."""
+    if not saved or saved["signature"] != map_signature(trip):
+        return True
+    try:
+        start = date.fromisoformat(trip["start_date"] or "")
+    except ValueError:
+        return False
+    end = start + timedelta(days=math.ceil(trip["nights"] or 0))
+    soon = start <= today + timedelta(days=weather.FORECAST_DAYS) and today <= end
+    return soon and saved["made_at"][:10] != today.isoformat()
 
 
 def get_trip_map(trip_id):
@@ -930,10 +959,11 @@ def create_app(test_config=None):
         """Find every point on the route and, with a start date, its weather."""
         points, legs = map_route(trip)
         get = app.config["WEATHER_GET"]
+        near = trip_anchor(trip, get)
         wx_by_item = {}
         dated = [s for s in stops_with_dates(trip) if s["query"]]
         if dated:
-            wx = weather.trip_weather(dated, get=get)
+            wx = weather.trip_weather(dated, get=get, near=near)
             wx_by_item = {s["item_id"]: s for s in wx["stops"]}
         places = {}
         for p in points:
@@ -944,7 +974,7 @@ def create_app(test_config=None):
                          text=w["text"])
                 continue
             if p["query"] not in places:
-                places[p["query"]] = weather.locate(p["query"], get)
+                places[p["query"]] = weather.locate(p["query"], get, near)
             found = places[p["query"]]
             p.update(lat=found["lat"] if found else None, lon=found["lon"] if found else None,
                      place=found["label"] if found else None, summary=None, source=None)
@@ -958,36 +988,55 @@ def create_app(test_config=None):
                 p["text"] = w["text"]
             else:
                 p["text"] = None
+        # a place read from a leg title ('Sicily to mainland') that lands far
+        # from everything else was a misreading: leave it off the map
+        solid = [p for p in points if p["lat"] is not None and not (p["kind"] == "via"
+                                                                    and not p.get("typed"))]
+        for p in points:
+            if p["kind"] == "via" and not p.get("typed") and p["lat"] is not None and solid:
+                closest = min(weather.distance_km(p["lat"], p["lon"], q["lat"], q["lon"])
+                              for q in solid)
+                if closest > FAR_VIA_KM:
+                    p.update(lat=None, lon=None, text=f"'{p['query']}' is too far from the route")
         return {"points": points, "legs": legs}
+
+    def save_map(trip):
+        data = lookup_map(trip)
+        db = get_db()
+        db.execute("INSERT OR REPLACE INTO trip_map (trip_id, data_json, signature, made_at)"
+                   " VALUES (?, ?, ?, ?)", (trip["id"], json.dumps(data), map_signature(trip),
+                                            datetime.now().strftime("%Y-%m-%d %H:%M")))
+        db.commit()
+        return data
 
     @app.get("/trip/<int:trip_id>/map")
     def trip_map(trip_id):
+        """Shows the saved map; looks places and weather up again (a few seconds)
+        only when the trip changed since, or once a day when a real forecast
+        has become available for it."""
         trip = load_trip(trip_id)
         saved = get_trip_map(trip_id)
+        if map_needs_update(trip, saved, date.today()):
+            save_map(trip)
+            saved = get_trip_map(trip_id)
         drawn = tripmap.build_map(saved["data"]["points"], saved["data"]["legs"]) if saved else None
         return render_template("map.html", trip=trip, saved=saved, drawn=drawn,
-                               stale=bool(saved) and saved["signature"] != map_signature(trip),
                                home_guess=home_query(trip))
 
     @app.post("/trip/<int:trip_id>/map")
     def trip_map_refresh(trip_id):
         trip = load_trip(trip_id)
-        data = lookup_map(trip)
-        db = get_db()
-        db.execute("INSERT OR REPLACE INTO trip_map (trip_id, data_json, signature, made_at)"
-                   " VALUES (?, ?, ?, ?)", (trip_id, json.dumps(data), map_signature(trip),
-                                            datetime.now().strftime("%Y-%m-%d %H:%M")))
-        db.commit()
+        data = save_map(trip)
         known = [p for p in data["points"] if p["lat"] is not None]
         if not known:
             flash("Couldn't find any of the places, so there's no map yet. Check the internet"
                   " connection, or set a place on the stops.", "error")
         elif not trip["start_date"]:
-            flash("Map drawn. Add a start date under Edit trip to see temperatures.")
+            flash("Map updated. Add a start date under Edit trip to see temperatures.")
         elif not any(p.get("summary") for p in data["points"]):
-            flash("Map drawn, but the temperatures couldn't be looked up right now.", "error")
+            flash("Map updated, but the temperatures couldn't be looked up right now.", "error")
         else:
-            flash("Map drawn with temperatures for your dates.")
+            flash("Weather checked again.")
         return redirect(url_for("trip_map", trip_id=trip_id))
 
     # ------------------------------------------------------------ packing
@@ -1002,7 +1051,8 @@ def create_app(test_config=None):
                 " what won't apply.")
         if not stops:
             return None, list(weather.WEATHER_CONDITIONS), "No stops to look up the weather for."
-        wx = weather.trip_weather(stops, get=app.config["WEATHER_GET"])
+        get = app.config["WEATHER_GET"]
+        wx = weather.trip_weather(stops, get=get, near=trip_anchor(trip, get))
         if not wx["ok"]:
             return wx, list(weather.WEATHER_CONDITIONS), (
                 "Couldn't get the weather right now, so the list covers every kind of weather."

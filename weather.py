@@ -10,6 +10,7 @@ stop is reported with an error and the rest carry on; nothing here raises.
 """
 
 import json
+import math
 import time
 import re
 import urllib.parse
@@ -78,10 +79,24 @@ def place_name(text):
     return text
 
 
-def geocode(name, get=http_get_json):
+NEAR_KM = 500  # a match further than this from the trip makes us look for a closer one
+
+
+def distance_km(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(min(1.0, h)))
+
+
+def geocode(name, get=http_get_json, near=None):
     """Find a place. Accepts a town ('Como'), a town with a country or region
     to pick the right one ('Como, Italy', 'Sorrento, Campania'), or
-    coordinates ('45.81, 9.08', optionally after a name)."""
+    coordinates ('45.81, 9.08', optionally after a name).
+
+    near: (lat, lon) of the trip, e.g. home. The API ranks the biggest place
+    first wherever it is; if that is far from the trip, we take the closest
+    match instead, so 'Como' is the one in Italy for a trip from Switzerland."""
     c = parse_coords(name)
     if c:
         return {"lat": c[1], "lon": c[2], "label": c[0] or f"{c[1]:.4f}, {c[2]:.4f}"}
@@ -99,17 +114,22 @@ def geocode(name, get=http_get_json):
     if not results:
         return None
     r = results[0]  # the API puts the biggest place first
+    if near and not hint:
+        def dist(x):
+            return distance_km(near[0], near[1], x["latitude"], x["longitude"])
+        if dist(r) > NEAR_KM:
+            r = min(results, key=dist)
     region = r.get("admin1") if r.get("admin1") and r.get("admin1") != r.get("name") else None
     label = ", ".join(x for x in (r.get("name"), region, r.get("country")) if x)
     return {"lat": r["latitude"], "lon": r["longitude"], "label": label}
 
 
-def locate(query, get=http_get_json):
+def locate(query, get=http_get_json, near=None):
     """Geocode without raising: returns the place dict, or None."""
     if not query:
         return None
     try:
-        return geocode(query, get)
+        return geocode(query, get, near)
     except Exception:  # network, timeout, bad JSON
         return None
 
@@ -189,6 +209,8 @@ def describe(stop):
     share = s["rain_days"] / s["days"]
     if share < 0.05:
         rain = "rarely rains"
+    elif share >= 0.6:
+        rain = "rain on most days"
     else:
         rain = f"rain on about 1 in {max(1, round(1 / share))} days"
     years = stop.get("years") or []
@@ -196,7 +218,7 @@ def describe(stop):
     return f"Typically {temps}, {rain}{span}"
 
 
-def trip_weather(stops, today=None, get=http_get_json):
+def trip_weather(stops, today=None, get=http_get_json, near=None):
     """Look up every stop. stops: dicts with title, query, start, end (dates).
 
     Returns {"stops": [...], "conditions": [...], "ok": bool}; ok is False when
@@ -220,7 +242,7 @@ def trip_weather(stops, today=None, get=http_get_json):
         try:
             if not stop["query"]:
                 raise LookupError("No place set for this stop")
-            place = geocode(stop["query"], get)
+            place = geocode(stop["query"], get, near)
             if not place:
                 raise LookupError(f"Couldn't find '{stop['query']}'")
             rec.update(place=place["label"], lat=place["lat"], lon=place["lon"])

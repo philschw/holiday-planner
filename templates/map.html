@@ -4,12 +4,9 @@
 <h1>Route map</h1>
 <p class="muted small">
   {{ trip.name }}{% if trip.start_date %} · from {{ trip.start_date }}{% endif %}
-  {% if saved %} · drawn {{ saved.made_at }}{% endif %}
+  {% if saved %} · weather checked {{ saved.made_at }}{% endif %}
 </p>
 
-{% if stale %}
-  <p class="flash">The trip has changed since this map was drawn.</p>
-{% endif %}
 
 {% if drawn %}
   {% set d = drawn %}
@@ -77,14 +74,11 @@
 {% elif saved %}
   <p class="card">None of the places could be found, so there's nothing to draw yet.
     Set a place on the stops (e.g. Palermo for a stop called Sicily), then try again.</p>
-{% else %}
-  <p class="card">
-    Draw a simple map of the route with a dot for each stop and its temperatures for your dates.
-    {% if not trip.start_date %}
-      <br><span class="muted small">There's no start date yet, so the map won't have temperatures.
-      <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Add one</a>.</span>
-    {% endif %}
-  </p>
+{% endif %}
+
+{% if not trip.start_date %}
+  <p class="muted small">There's no start date yet, so the map has no temperatures.
+    <a href="{{ url_for('trip_edit', trip_id=trip.id) }}">Add one</a>.</p>
 {% endif %}
 
 {% if not trip.home_place %}
@@ -95,7 +89,7 @@
 {% endif %}
 
 <form method="post" action="{{ url_for('trip_map_refresh', trip_id=trip.id) }}" class="actions">
-  <button class="btn primary">{{ 'Draw the map again' if saved else 'Draw the map' }}</button>
-  <span class="muted small">Looks up the places and weather online, takes a few seconds.</span>
+  <button class="btn">Refresh weather</button>
+  <span class="muted small">The map updates by itself when you change the trip, and daily once a forecast is available.</span>
 </form>
 {% endblock %}
