@@ -263,3 +263,45 @@ def test_stop_with_coordinates_on_map(tmp_path):
     assert "Lake Como" in svg
     assert "45.98" not in svg   # the via point is called Bellagio, merged or labelled by name
     assert all(p["name"] != "45.98, 9.26" for _, p in get.calls if "name" in p)
+
+
+def test_prefers_places_near_the_trip():
+    def get(url, params):
+        return {"results": [
+            {"name": "Como", "country": "Madagascar", "latitude": -19.0, "longitude": 47.0},
+            {"name": "Como", "country": "Italy", "admin1": "Lombardy",
+             "latitude": 45.81, "longitude": 9.08}]}
+
+    assert weather.geocode("Como", get)["label"].endswith("Madagascar")  # no trip: biggest first
+    bern = (46.95, 7.45)
+    assert weather.geocode("Como", get, near=bern)["label"] == "Como, Lombardy, Italy"
+    assert weather.geocode("Como, Madagascar", get, near=bern)["lat"] == -19.0  # hint wins
+    assert round(weather.distance_km(46.95, 7.45, 45.81, 9.08)) in range(170, 180)
+
+
+def test_far_off_guess_from_leg_title_is_dropped(tmp_path):
+    def get(url, params):
+        if url == weather.GEOCODE_URL:
+            if params["name"] == "mainland":
+                return {"results": [{"name": "Mainland", "country": "United States",
+                                     "latitude": 40.5, "longitude": -74.3}]}
+            return geo_get()(url, params)
+        return geo_get()(url, params)
+
+    app = make(tmp_path, get)
+    client = app.test_client()
+    client.post("/item/5/edit", data={"kind": "leg", "title": "Sicily to mainland"})
+    html = client.post("/trip/1/map", follow_redirects=True).get_data(as_text=True)
+    svg = html.split("<svg")[1].split("</svg>")[0]
+    assert ">mainland<" not in svg and "Sicily" in svg
+    # typed into the To field it's taken at its word
+    client.post("/item/5/edit", data={"kind": "leg", "title": "Sicily to mainland",
+                                      "to_place": "mainland"})
+    svg = client.post("/trip/1/map", follow_redirects=True).get_data(as_text=True).split("<svg")[1]
+    assert ">mainland<" in svg.split("</svg>")[0]
+
+
+def test_rain_wording():
+    stop = {"source": "typical", "years": [2024, 2026], "summary": {
+        "days": 4, "max_avg": 10, "min_avg": 5, "max_top": 11, "min_low": 3, "rain_days": 4}}
+    assert "rain on most days" in weather.describe(stop)

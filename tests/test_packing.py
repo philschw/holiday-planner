@@ -154,7 +154,7 @@ def test_packing_list_from_weather(tmp_path):
     assert ("Warm jacket", "adults") not in names and ("Umbrella", "everyone") not in names
     # TBD stops are skipped without a lookup
     geocoded = [p["name"] for u, p in get.calls if u == weather.GEOCODE_URL]
-    assert geocoded == ["Genoa", "Sicily"]
+    assert geocoded == ["Switzerland", "Genoa", "Sicily"]  # home first, to match places near it
     # 11 nights -> 12 days of underwear
     assert by_name(rows, "Underwear", "kids")["qty"] == 12
 

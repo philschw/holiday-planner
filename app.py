@@ -375,6 +375,7 @@ def home_query(trip):
 
 
 RANK = {"via": 1, "home": 2, "stop": 3}
+FAR_VIA_KM = 600  # a place guessed from a leg title further than this from the route is dropped
 
 
 def map_route(trip):
@@ -405,7 +406,7 @@ def map_route(trip):
     def home_point():
         return {"kind": "home", "title": "Home", "query": home, "item_id": None, "nights": None}
 
-    def via(text, item, at_home=False):
+    def via(text, item, at_home=False, typed=False):
         if at_home or is_home_text(text):
             if home:
                 add(home_point())
@@ -413,7 +414,7 @@ def map_route(trip):
         query = weather.place_query(text)
         if query:
             add({"kind": "via", "title": weather.place_name(query), "query": query, "item_id": item["id"],
-                 "nights": None})
+                 "nights": None, "typed": typed})
 
     if home:
         add(home_point())
@@ -422,9 +423,10 @@ def map_route(trip):
         if item["kind"] == "leg":
             start, end = leg_ends(item["title"], item.get("from_place", ""), item.get("to_place", ""))
             # the trip leaves from home and comes back there, whatever the leg calls it
-            via(start, item, at_home=bool(home) and n == 0)
+            via(start, item, at_home=bool(home) and n == 0, typed=bool(item.get("from_place")))
             ferry = ferry or is_ferry(item)
-            via(end, item, at_home=bool(home) and n == len(items) - 1)
+            via(end, item, at_home=bool(home) and n == len(items) - 1,
+                typed=bool(item.get("to_place")))
             continue
         add({"kind": "stop", "title": item["title"], "item_id": item["id"],
              "nights": item["nights"], "placeholder": bool(item["is_placeholder"]),
@@ -432,6 +434,19 @@ def map_route(trip):
     if home and len(points) > 1:
         add(home_point())
     return points, legs
+
+
+def trip_anchor(trip, get):
+    """Roughly where the trip is (home, else its first stop), so that place
+    names are matched near it rather than on another continent."""
+    queries = [home_query(trip)] + [weather.place_query(i.get("weather_place") or i["title"])
+                                    for i in trip["items"] if i["kind"] == "stop"]
+    for q in queries:
+        if q and not is_home_text(q):
+            found = weather.locate(q, get)
+            if found:
+                return found["lat"], found["lon"]
+    return None
 
 
 def map_signature(trip):
@@ -930,10 +945,11 @@ def create_app(test_config=None):
         """Find every point on the route and, with a start date, its weather."""
         points, legs = map_route(trip)
         get = app.config["WEATHER_GET"]
+        near = trip_anchor(trip, get)
         wx_by_item = {}
         dated = [s for s in stops_with_dates(trip) if s["query"]]
         if dated:
-            wx = weather.trip_weather(dated, get=get)
+            wx = weather.trip_weather(dated, get=get, near=near)
             wx_by_item = {s["item_id"]: s for s in wx["stops"]}
         places = {}
         for p in points:
@@ -944,7 +960,7 @@ def create_app(test_config=None):
                          text=w["text"])
                 continue
             if p["query"] not in places:
-                places[p["query"]] = weather.locate(p["query"], get)
+                places[p["query"]] = weather.locate(p["query"], get, near)
             found = places[p["query"]]
             p.update(lat=found["lat"] if found else None, lon=found["lon"] if found else None,
                      place=found["label"] if found else None, summary=None, source=None)
@@ -958,6 +974,16 @@ def create_app(test_config=None):
                 p["text"] = w["text"]
             else:
                 p["text"] = None
+        # a place read from a leg title ('Sicily to mainland') that lands far
+        # from everything else was a misreading: leave it off the map
+        solid = [p for p in points if p["lat"] is not None and not (p["kind"] == "via"
+                                                                    and not p.get("typed"))]
+        for p in points:
+            if p["kind"] == "via" and not p.get("typed") and p["lat"] is not None and solid:
+                closest = min(weather.distance_km(p["lat"], p["lon"], q["lat"], q["lon"])
+                              for q in solid)
+                if closest > FAR_VIA_KM:
+                    p.update(lat=None, lon=None, text=f"'{p['query']}' is too far from the route")
         return {"points": points, "legs": legs}
 
     @app.get("/trip/<int:trip_id>/map")
@@ -1002,7 +1028,8 @@ def create_app(test_config=None):
                 " what won't apply.")
         if not stops:
             return None, list(weather.WEATHER_CONDITIONS), "No stops to look up the weather for."
-        wx = weather.trip_weather(stops, get=app.config["WEATHER_GET"])
+        get = app.config["WEATHER_GET"]
+        wx = weather.trip_weather(stops, get=get, near=trip_anchor(trip, get))
         if not wx["ok"]:
             return wx, list(weather.WEATHER_CONDITIONS), (
                 "Couldn't get the weather right now, so the list covers every kind of weather."
