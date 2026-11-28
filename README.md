@@ -44,7 +44,10 @@ guesses to be replaced with real prices.
 Uses the free Open-Meteo APIs (no key, no account). Each stop's dates come
 from the trip start date plus the nights of earlier stops, and its place from
 the stop title, or from "Place for the weather" on the stop (e.g. `Palermo`
-for a stop called "Sicily"). Stops marked TBD are skipped. If the whole stay is
+for a stop called "Sicily"). A place can be a town (`Como`), a town with its
+country or region when the name is ambiguous (`Como, Italy`), or coordinates
+copied from a map app (`45.81, 9.08`, optionally after a name:
+`Bellagio 45.98, 9.26`). Stops marked TBD are skipped. If the whole stay is
 within the next 15 days you get the real forecast; further out you get the
 typical weather from the same dates in the last three years. If the lookup
 fails (no internet, place not found), the list falls back to covering every

@@ -15,7 +15,7 @@
   <label>Start date (optional) <input type="date" name="start_date" value="{{ trip.start_date or '' }}"></label>
   <label>Home (optional, for the map)
     <input name="home_place" value="{{ trip.home_place or '' }}" placeholder="Bern">
-    <span class="hint muted small">Where the trip starts and ends, e.g. your town.</span>
+    <span class="hint muted small">Where the trip starts and ends: your town, or coordinates ("46.95, 7.45").</span>
   </label>
   <label>Notes <textarea name="notes" rows="3">{{ trip.notes or '' }}</textarea></label>
   <div class="actions">

@@ -9,8 +9,10 @@
   </fieldset>
   <label>Title <input name="title" required value="{{ item.title or '' }}" placeholder="Genoa, or Genoa to Sicily"></label>
   <label class="stop-only">Nights <input name="nights" inputmode="decimal" value="{{ item.nights if item.nights is not none else '' }}" placeholder="2"></label>
-  <label class="stop-only">Place for the weather (optional)
+  <label class="stop-only">Place for the map and weather (optional)
     <input name="weather_place" value="{{ item.weather_place or '' }}" placeholder="e.g. Palermo, if the title isn't a town">
+    <span class="hint muted small">A town ("Como"), a town and country if the name is ambiguous
+      ("Como, Italy"), or coordinates copied from a map app ("45.81, 9.08").</span>
   </label>
   <div class="cols leg-only">
     <label>From (for the map)
@@ -22,7 +24,8 @@
   </div>
   <p class="leg-only muted small">Optional. Places the leg starts and ends, shown on the map even
     if you don't stay there, like a ferry port. Left empty, they're read from the title
-    ("Genoa to Palermo"). Use "-" for none.</p>
+    ("Genoa to Palermo"). Like stops, they can be "Como, Italy" or coordinates
+    ("Como 45.81, 9.08"). Use "-" for none.</p>
   <label class="check"><input type="checkbox" name="is_placeholder" value="1" {{ 'checked' if item.is_placeholder and item.is_placeholder != '0' }}>
     Placeholder (rough guess, shown as estimate)</label>
   <label>Notes <textarea name="notes" rows="3">{{ item.notes or '' }}</textarea></label>
