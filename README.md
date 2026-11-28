@@ -24,7 +24,8 @@ guesses to be replaced with real prices.
   own, remove what you don't need (removed items can be put back). "Laundry
   available" caps per-day items such as underwear and socks. "Untick all"
   resets the ticks for packing on the way home.
-- **Map** (per trip): a stylized sketch of the route (not to scale) with a
+- **Map** (per trip): the route drawn over real country borders (Natural
+  Earth, bundled in `geo/`, no map service needed) with a
   dot per stop, drive and ferry legs, and a temperature badge (typical or
   forecast low–high for your dates) on each stop. Stops still marked TBD get
   a guessed spot along the route. Home (start and end) comes from "Home" under
@@ -105,3 +106,6 @@ Restore by stopping the container and copying a backup over `planner.db`.
 - Genoa: 1 or 2 nights (seeded as 1, marked estimate).
 - Ferry operator and crossing (seeded as "operator TBD").
 - Login for a second person: set `APP_USER`/`APP_PASSWORD` if wanted.
+
+Country outlines: `geo/countries.json` is built from Natural Earth 1:50m
+(public domain) with `tools/build_countries.py`; see that script to rebuild.

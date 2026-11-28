@@ -231,20 +231,22 @@ main.wide { max-width: 1040px; }
 /* route map (v3) */
 .form .hint { display: block; font-weight: 400; margin-top: 4px; }
 .trip-map {
-  --map-sea: #dbeef3; --map-land: #f1ece0; --map-coast: #d3c9b2; --map-plain: #eef1ef;
+  --map-sea: #dbeef3; --map-land: #ecebe4; --map-visited: #f6ecd3; --map-coast: #c9c3b0; --map-plain: #eef1ef;
   --map-route: #0f766e; --map-ferry: #2563eb; --map-text: #1c2321; --map-halo: #ffffffd9;
   margin: 14px 0 8px;
 }
 @media (prefers-color-scheme: dark) {
   .trip-map {
-    --map-sea: #14262c; --map-land: #2a2a24; --map-coast: #3d3b31; --map-plain: #1c2120;
+    --map-sea: #14262c; --map-land: #23251f; --map-visited: #322e22; --map-coast: #45433a; --map-plain: #1c2120;
     --map-route: #2bb3a3; --map-ferry: #60a5fa; --map-text: #e7ebe9; --map-halo: #121514d9;
   }
 }
 .trip-map svg { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); }
 .trip-map .sea { fill: var(--map-plain); }
 .trip-map.with-outline .sea { fill: var(--map-sea); }
-.trip-map .land { fill: var(--map-land); stroke: var(--map-coast); stroke-width: 2; stroke-linejoin: round; }
+.trip-map .land { fill: var(--map-land); stroke: var(--map-coast); stroke-width: 1.2; stroke-linejoin: round; }
+.trip-map .land.visited { fill: var(--map-visited); }
+.trip-map text.country { font-size: 12px; font-weight: 600; letter-spacing: .12em; fill: var(--map-coast); }
 .trip-map .route { fill: none; stroke: var(--map-route); stroke-width: 4; stroke-linecap: round; }
 .trip-map .route.ferry { stroke: var(--map-ferry); stroke-dasharray: 2 9; stroke-width: 4.5; }
 .trip-map .route.drive.guessed { stroke-dasharray: 10 8; opacity: .7; }
