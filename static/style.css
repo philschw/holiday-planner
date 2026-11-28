@@ -50,8 +50,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 28px 0; }
 .notes { background: var(--card); border-left: 3px solid var(--line); padding: 8px 12px; border-radius: 6px; white-space: pre-line; }
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 
+.sticky-top { position: sticky; top: 0; z-index: 10; }
 .topbar {
-  position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 16px; background: var(--accent); color: #fff;
 }
@@ -269,3 +269,17 @@ main.wide { max-width: 1040px; }
 .trip-map .via .dot { fill: var(--map-route); stroke: var(--card); stroke-width: 2; }
 .trip-map .via .name { font-weight: 500; font-size: 13.5px; }
 .map-legend .via-pin { width: 9px; height: 9px; border-radius: 50%; background: #0f766e; }
+
+/* trip menu under the top bar, on every page of a trip */
+.tripnav {
+  display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none;
+  background: var(--card); border-bottom: 1px solid var(--line); padding: 0 8px;
+}
+.tripnav::-webkit-scrollbar { display: none; }
+.tripnav a {
+  flex: 0 0 auto; padding: 10px 10px 8px; color: var(--muted); text-decoration: none;
+  font-size: .95rem; border-bottom: 3px solid transparent; white-space: nowrap;
+}
+.tripnav a.trip-name { font-weight: 600; color: var(--text); max-width: 11em; overflow: hidden; text-overflow: ellipsis; }
+.tripnav a.active { color: var(--accent); border-bottom-color: var(--accent); }
+@media (min-width: 760px) { .tripnav { justify-content: center; } }

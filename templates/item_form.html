@@ -1,8 +1,5 @@
 {% extends "base.html" %}
 {% block title %}{{ 'Add' if new else 'Edit' }} {{ item.kind }}{% endblock %}
-{% block topnav %}
-  <nav><a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a></nav>
-{% endblock %}
 {% block content %}
 <h1>{{ 'Add' if new else 'Edit' }} {{ 'stop' if item.kind == 'stop' else 'leg' }}</h1>
 <form method="post" class="form" id="item-form">

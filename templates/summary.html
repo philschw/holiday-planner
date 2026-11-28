@@ -1,8 +1,5 @@
 {% extends "base.html" %}
 {% block title %}{{ trip.name }} summary{% endblock %}
-{% block topnav %}
-  <nav class="no-print"><a href="{{ url_for('trip_view', trip_id=trip.id) }}">← {{ trip.name }}</a></nav>
-{% endblock %}
 {% block content %}
 <h1>{{ trip.name }}: budget summary</h1>
 <p class="muted small">{% if trip.start_date %}From {{ trip.start_date }} · {% endif %}{% if trip.nights %}{{ trip.nights|nights }} · {% endif %}Amounts in {{ trip.currency }} · printed {{ printed }}</p>

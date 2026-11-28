@@ -222,3 +222,17 @@ def test_optional_login(tmp_path):
     assert client.get("/healthz").status_code == 200
     assert client.get("/", auth=("fam", "nope")).status_code == 401
     assert client.get("/", auth=("fam", "pw")).status_code == 200
+
+
+def test_trip_menu_on_every_trip_page(client):
+    for url, active in [("/trip/1", "Sicily 2027"), ("/trip/1/summary", "Summary"),
+                        ("/trip/1/map", "Map"), ("/trip/1/packing", "Packing"),
+                        ("/trip/1/edit", "Edit"), ("/item/1", "Sicily 2027"),
+                        ("/item/1/edit", "Sicily 2027")]:
+        html = client.get(url).get_data(as_text=True)
+        nav = html.split('class="tripnav')[1].split("</nav>")[0]
+        for target in ("/trip/1/summary", "/trip/1/map", "/trip/1/packing", "/trip/1/edit"):
+            assert f'href="{target}"' in nav, (url, target)
+        current = nav.split('aria-current="page">')[1].split("<")[0]
+        assert current == active, url
+    assert 'class="tripnav' not in client.get("/").get_data(as_text=True)

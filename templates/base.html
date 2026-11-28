@@ -8,10 +8,31 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="{{ url_for('index') }}">Holiday planner</a>
-    {% block topnav %}{% endblock %}
-  </header>
+  <div class="sticky-top">
+    <header class="topbar">
+      <a class="brand" href="{{ url_for('index') }}">Holiday planner</a>
+      {% block topnav %}
+        <nav>
+          <a href="{{ url_for('index') }}">Trips</a>
+          <a href="{{ url_for('settings_packing') }}">Settings</a>
+        </nav>
+      {% endblock %}
+    </header>
+    {% if trip is defined and trip.id %}
+      {% set ep = request.endpoint or '' %}
+      {% set tab = 'summary' if ep == 'trip_summary' else 'map' if ep.startswith('trip_map')
+                   else 'packing' if ep.startswith('packing') else 'edit' if ep == 'trip_edit'
+                   else 'overview' %}
+      <nav class="tripnav no-print" aria-label="{{ trip.name }}">
+        {% for key, label, endpoint in [('overview', trip.name, 'trip_view'), ('summary', 'Summary', 'trip_summary'),
+                                        ('map', 'Map', 'trip_map'), ('packing', 'Packing', 'packing'),
+                                        ('edit', 'Edit', 'trip_edit')] %}
+          <a href="{{ url_for(endpoint, trip_id=trip.id) }}" class="{{ 'active' if tab == key }} {{ 'trip-name' if key == 'overview' }}"
+             {% if tab == key %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </nav>
+    {% endif %}
+  </div>
   <main class="{% block main_class %}{% endblock %}">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in messages %}
