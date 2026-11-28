@@ -24,6 +24,13 @@ guesses to be replaced with real prices.
   own, remove what you don't need (removed items can be put back). "Laundry
   available" caps per-day items such as underwear and socks. "Untick all"
   resets the ticks for packing on the way home.
+- **Map** (per trip): a stylized sketch of the route (not to scale) with a
+  dot per stop, drive and ferry legs, and a temperature badge (typical or
+  forecast low–high for your dates) on each stop. Stops still marked TBD get
+  a guessed spot along the route. Home (start and end) comes from "Home" under
+  Edit trip, or is guessed from the first leg ("Switzerland to Genoa").
+  "Draw the map" looks up places and weather online and saves the result; the
+  page says when the trip has changed since.
 - **Settings** (`/settings/packing`): the master packing list. Each item has a
   category, who it's for (everyone, adults, kids), when it's needed (always,
   warm, cool, cold, rain) and whether it's one per day. Changes flow into every

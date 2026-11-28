@@ -227,3 +227,39 @@ main.wide { max-width: 1040px; }
   .bar { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .est-row td { background: #f3f3f3; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* route map (v3) */
+.form .hint { display: block; font-weight: 400; margin-top: 4px; }
+.trip-map {
+  --map-sea: #dbeef3; --map-land: #f1ece0; --map-coast: #d3c9b2; --map-plain: #eef1ef;
+  --map-route: #0f766e; --map-ferry: #2563eb; --map-text: #1c2321; --map-halo: #ffffffd9;
+  margin: 14px 0 8px;
+}
+@media (prefers-color-scheme: dark) {
+  .trip-map {
+    --map-sea: #14262c; --map-land: #2a2a24; --map-coast: #3d3b31; --map-plain: #1c2120;
+    --map-route: #2bb3a3; --map-ferry: #60a5fa; --map-text: #e7ebe9; --map-halo: #121514d9;
+  }
+}
+.trip-map svg { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); }
+.trip-map .sea { fill: var(--map-plain); }
+.trip-map.with-outline .sea { fill: var(--map-sea); }
+.trip-map .land { fill: var(--map-land); stroke: var(--map-coast); stroke-width: 2; stroke-linejoin: round; }
+.trip-map .route { fill: none; stroke: var(--map-route); stroke-width: 4; stroke-linecap: round; }
+.trip-map .route.ferry { stroke: var(--map-ferry); stroke-dasharray: 2 9; stroke-width: 4.5; }
+.trip-map .route.drive.guessed { stroke-dasharray: 10 8; opacity: .7; }
+.trip-map .dot { fill: var(--card); stroke: var(--map-route); stroke-width: 3.5; }
+.trip-map .home .dot { fill: var(--map-route); }
+.trip-map .guessed .dot { stroke-dasharray: 3 3; }
+.trip-map text { font: 600 15px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.trip-map .name { fill: var(--map-text); paint-order: stroke; stroke: var(--map-halo); stroke-width: 4px; stroke-linejoin: round; }
+.trip-map .temp { fill: #fff; font-size: 15px; font-weight: 700; }
+.trip-map .badge { stroke: #0000001f; stroke-width: 1; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; color: var(--muted); align-items: center; }
+.map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.map-legend .line { display: inline-block; width: 22px; height: 0; border-top: 4px solid #0f766e; }
+.map-legend .line.ferry { border-top: 4px dotted #2563eb; }
+.map-legend .pin { width: 12px; height: 12px; border-radius: 50%; border: 2.5px dashed #0f766e; }
+.map-legend .chip { width: 14px; height: 10px; border-radius: 3px; margin-right: -4px; }
+.map-legend .bands { gap: 6px; }
+.map-legend .bands .chip:last-of-type { margin-right: 2px; }

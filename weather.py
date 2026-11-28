@@ -64,6 +64,16 @@ def geocode(name, get=http_get_json):
     return {"lat": r["latitude"], "lon": r["longitude"], "label": label}
 
 
+def locate(query, get=http_get_json):
+    """Geocode without raising: returns the place dict, or None."""
+    if not query:
+        return None
+    try:
+        return geocode(query, get)
+    except Exception:  # network, timeout, bad JSON
+        return None
+
+
 def _shift_year(d, years):
     try:
         return d.replace(year=d.year - years)
@@ -166,14 +176,14 @@ def trip_weather(stops, today=None, get=http_get_json):
         rec = {"item_id": stop.get("item_id"), "title": stop["title"], "query": stop["query"],
                "start": stop["start"].isoformat(), "end": stop["end"].isoformat(),
                "source": None, "summary": None, "conditions": [], "place": None, "error": None,
-               "years": []}
+               "years": [], "lat": None, "lon": None}
         try:
             if not stop["query"]:
                 raise LookupError("No place set for this stop")
             place = geocode(stop["query"], get)
             if not place:
                 raise LookupError(f"Couldn't find '{stop['query']}'")
-            rec["place"] = place["label"]
+            rec.update(place=place["label"], lat=place["lat"], lon=place["lon"])
             source, days, years = fetch_days(place["lat"], place["lon"], stop["start"], stop["end"],
                                              today, get)
             rec.update(source=source, years=years, summary=summarize(days))
