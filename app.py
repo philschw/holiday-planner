@@ -412,7 +412,7 @@ def map_route(trip):
             return
         query = weather.place_query(text)
         if query:
-            add({"kind": "via", "title": query, "query": query, "item_id": item["id"],
+            add({"kind": "via", "title": weather.place_name(query), "query": query, "item_id": item["id"],
                  "nights": None})
 
     if home:

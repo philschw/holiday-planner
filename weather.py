@@ -50,17 +50,57 @@ def place_query(text):
     """'Genoa (2 nights)' -> 'Genoa'; 'Stop 6 (TBD)' -> None."""
     if not text or re.search(r"\bTBD\b|\?", text, re.I):
         return None
-    s = re.sub(r"\(.*?\)", "", text).strip(" ,-")
+    s = re.sub(r"\(.*?\)", "", text).strip(" ,").rstrip(" -")
     return s or None
 
 
+COORDS = re.compile(r"^(.*?)[\s,;:@]*(-?\d{1,2}(?:\.\d+)?)°?\s*[NS]?\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)°?\s*[EW]?$",
+                    re.I)
+
+
+def parse_coords(text):
+    """'45.81, 9.08' or 'Como 45.81, 9.08' (as copied from a map app) ->
+    (name or None, lat, lon). None when the text isn't coordinates."""
+    m = COORDS.match((text or "").strip())
+    if not m:
+        return None
+    lat, lon = float(m.group(2)), float(m.group(3))
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return (m.group(1).strip(" ,;:@") or None), lat, lon
+
+
+def place_name(text):
+    """What to call a place on the map: the name without any coordinates."""
+    c = parse_coords(text)
+    if c:
+        return c[0] or f"{c[1]:.2f}, {c[2]:.2f}"
+    return text
+
+
 def geocode(name, get=http_get_json):
-    data = get(GEOCODE_URL, {"name": name, "count": 1, "language": "en", "format": "json"})
+    """Find a place. Accepts a town ('Como'), a town with a country or region
+    to pick the right one ('Como, Italy', 'Sorrento, Campania'), or
+    coordinates ('45.81, 9.08', optionally after a name)."""
+    c = parse_coords(name)
+    if c:
+        return {"lat": c[1], "lon": c[2], "label": c[0] or f"{c[1]:.4f}, {c[2]:.4f}"}
+    # the API searches place names only, so 'Como, Italy' finds nothing:
+    # search 'Como' and use 'Italy' to choose between the results
+    town, _, hint = name.partition(",")
+    town, hint = town.strip(), hint.strip().lower()
+    data = get(GEOCODE_URL, {"name": town, "count": 10, "language": "en", "format": "json"})
     results = (data or {}).get("results") or []
+    if hint:
+        def matches(r):
+            fields = [r.get(k) or "" for k in ("country", "country_code", "admin1", "admin2", "admin3")]
+            return any(f.lower() == hint or f.lower().startswith(hint) for f in fields if f)
+        results = [r for r in results if matches(r)] or results
     if not results:
         return None
-    r = results[0]
-    label = ", ".join(x for x in (r.get("name"), r.get("country")) if x)
+    r = results[0]  # the API puts the biggest place first
+    region = r.get("admin1") if r.get("admin1") and r.get("admin1") != r.get("name") else None
+    label = ", ".join(x for x in (r.get("name"), region, r.get("country")) if x)
     return {"lat": r["latitude"], "lon": r["longitude"], "label": label}
 
 

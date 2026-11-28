@@ -221,3 +221,45 @@ def test_leg_form_has_from_and_to(tmp_path):
     client.post("/item/3/edit", data={"kind": "leg", "title": "Genoa to Sicily",
                                       "to_place": "Palermo"})
     assert 'value="Palermo"' in client.get("/item/3/edit").get_data(as_text=True)
+
+
+def test_coordinates_and_country_hints():
+    assert weather.parse_coords("45.81, 9.08") == (None, 45.81, 9.08)
+    assert weather.parse_coords("Como 45.8081, 9.0852") == ("Como", 45.8081, 9.0852)
+    assert weather.parse_coords("-33.92 18.42") == (None, -33.92, 18.42)
+    assert weather.parse_coords("Como") is None
+    assert weather.parse_coords("Route 66") is None
+    assert weather.place_query("-33.92, 18.42") == "-33.92, 18.42"
+    assert weather.place_name("Como 45.81, 9.08") == "Como"
+
+    calls = []
+
+    def get(url, params):
+        calls.append(params["name"])
+        return {"results": [
+            {"name": "Como", "country": "United States", "country_code": "US", "admin1": "Texas",
+             "latitude": 33.06, "longitude": -95.47},
+            {"name": "Como", "country": "Italy", "country_code": "IT", "admin1": "Lombardy",
+             "latitude": 45.81, "longitude": 9.08}]}
+
+    it = weather.geocode("Como, Italy", get)
+    assert calls == ["Como"] and (it["lat"], it["label"]) == (45.81, "Como, Lombardy, Italy")
+    assert weather.geocode("Como, IT", get)["lat"] == 45.81
+    assert weather.geocode("Como, Lombardy", get)["lat"] == 45.81
+    assert weather.geocode("Como, Narnia", get)["lat"] == 33.06   # unknown hint: biggest place
+    assert weather.geocode("Como 45.81, 9.08", get) == {"lat": 45.81, "lon": 9.08, "label": "Como"}
+    assert len(calls) == 4  # coordinates need no lookup
+
+
+def test_stop_with_coordinates_on_map(tmp_path):
+    get = geo_get()
+    client = make(tmp_path, get).test_client()
+    client.post("/item/2/edit", data={"kind": "stop", "title": "Lake Como", "nights": "1",
+                                      "weather_place": "45.98, 9.26"})
+    client.post("/item/1/edit", data={"kind": "leg", "title": "Drive south",
+                                      "to_place": "Bellagio 45.98, 9.26"})
+    html = client.post("/trip/1/map", follow_redirects=True).get_data(as_text=True)
+    svg = html.split("<svg")[1].split("</svg>")[0]
+    assert "Lake Como" in svg
+    assert "45.98" not in svg   # the via point is called Bellagio, merged or labelled by name
+    assert all(p["name"] != "45.98, 9.26" for _, p in get.calls if "name" in p)
