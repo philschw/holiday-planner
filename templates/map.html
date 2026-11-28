@@ -23,7 +23,8 @@
     <svg viewBox="0 0 {{ d.width }} {{ d.height }}" role="img"
          aria-label="Stylized map of the route of {{ trip.name }}">
       <rect class="sea" width="{{ d.width }}" height="{{ d.height }}" rx="14"/>
-      {% for path in d.land %}<path class="land" d="{{ path }}"/>{% endfor %}
+      {% for c in d.land %}<path class="land {{ 'visited' if c.visited }}" d="{{ c.d }}"><title>{{ c.name }}</title></path>{% endfor %}
+      {% for c in d.countries %}<text class="country" x="{{ c.x }}" y="{{ c.y }}" text-anchor="middle">{{ c.name }}</text>{% endfor %}
       {% for seg in d.segments %}
         <path class="route {{ 'ferry' if seg.ferry else 'drive' }} {{ 'guessed' if seg.guessed }}" d="{{ seg.d }}"/>
       {% endfor %}
@@ -55,7 +56,7 @@
     </figcaption>
   </figure>
   <p class="muted small">
-    Not to scale and not accurate, just a sketch of the route.
+    Country borders are real; the route lines are a sketch, not actual roads or ferry tracks.
     {% if 'forecast' in d.sources and 'typical' in d.sources %}
       Temperatures are the forecast where it's available, otherwise typical lows and highs for the same dates in past years.
     {% elif 'forecast' in d.sources %}

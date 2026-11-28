@@ -75,7 +75,7 @@ def test_draw_map_with_temperatures(tmp_path):
     assert "14–22°" in svg       # Palermo
     assert "Stop 6 (TBD) ?" in svg  # guessed position, shown with a question mark
     assert 'class="route ferry' in svg
-    assert 'class="land"' in svg  # inside the sketched area
+    assert 'class="land visited"' in svg and "<title>Italy</title>" in svg
     assert svg.count('class="stop home') == 1  # start and end share one dot
     assert "Typically" in html and "Palermo" in html
     assert "changed since" not in html
@@ -121,11 +121,28 @@ def test_build_map_layout():
     assert tripmap.build_map([{"kind": "stop", "title": "X", "lat": None, "lon": None}], []) is None
 
 
-def test_outline_only_near_the_mediterranean():
+def test_real_country_outlines():
+    assert tripmap.country_at(8.93, 44.41) == "ITA"   # Genoa
+    assert tripmap.country_at(7.45, 46.95) == "CHE"   # Bern
+    assert tripmap.country_at(13.36, 38.12) == "ITA"  # Palermo, on the island
+    assert tripmap.country_at(10.0, 40.0) is None     # Tyrrhenian Sea
+    pts = [{"kind": "home", "title": "Home", "lat": 46.95, "lon": 7.45},
+           {"kind": "stop", "title": "Genoa", "lat": 44.41, "lon": 8.93},
+           {"kind": "stop", "title": "Palermo", "lat": 38.12, "lon": 13.36}]
+    d = tripmap.build_map(pts, [{"ferry": False}, {"ferry": True}])
+    names = {c["name"]: c for c in d["land"]}
+    assert names["Italy"]["visited"] and names["Switzerland"]["visited"]
+    assert not names["France"]["visited"]
+    assert "Germany" not in names or not names["Germany"]["visited"]
+    assert "Brazil" not in names  # only the area around the route
+    assert any(c["name"] == "ITALY" for c in d["countries"])
+
+
+def test_map_works_anywhere():
     pts = [{"kind": "stop", "title": "Oslo", "lat": 59.9, "lon": 10.7},
            {"kind": "stop", "title": "Bergen", "lat": 60.4, "lon": 5.3}]
     d = tripmap.build_map(pts, [{"ferry": False}])
-    assert not d["outline"] and d["land"] == []
+    assert d["outline"] and any(c["name"] == "Norway" and c["visited"] for c in d["land"])
 
 
 def test_home_place_migrates_and_copies(tmp_path):

@@ -2,42 +2,57 @@
 
 Nothing here talks to the network. app.py looks up where each stop is (and
 its weather) and hands this module a list of points; we project them onto a
-small canvas, draw a rough coastline behind them, and work out where the
+small canvas, draw the countries of that area behind them, and work out where the
 labels and temperature badges go so they don't sit on top of each other.
 
-The map is deliberately not accurate: the coastline is a hand-made sketch of
-the western Mediterranean, smoothed into soft curves, and stops without a
-place yet (TBD) are spaced out along the route between their neighbours.
+Country outlines are real (Natural Earth, bundled in geo/, no map service
+needed); the route lines are gentle curves rather than actual roads or
+ferry tracks, and stops without a place yet (TBD) are spaced out along the
+route between their neighbours.
 """
 
+import json
 import math
+from functools import lru_cache
+from pathlib import Path
 
-# Rough outlines as (lon, lat). Land north of the Mediterranean is one shape
-# that runs off the top of the map; the islands are separate.
-MAINLAND = [
-    (-6, 60), (-6, 37.0), (-2.2, 36.8), (-0.8, 37.6), (-0.4, 38.3), (0.2, 38.8), (-0.3, 39.5),
-    (0.9, 41.0), (2.2, 41.4), (3.2, 41.9), (3.1, 42.9), (4.0, 43.5), (5.4, 43.25), (6.6, 43.1),
-    (7.3, 43.7), (8.2, 43.9), (8.9, 44.4), (9.8, 44.1), (10.3, 43.5), (10.5, 42.9),
-    (11.2, 42.4), (12.2, 41.7), (13.0, 41.2), (14.0, 40.8), (14.8, 40.6), (15.6, 40.0),
-    (15.8, 39.3), (15.6, 38.2), (16.1, 37.95), (16.6, 38.5), (17.2, 39.0), (16.6, 39.6),
-    (17.2, 40.4), (18.0, 40.1), (18.4, 39.8), (18.5, 40.2), (17.9, 40.6), (16.9, 41.1),
-    (16.0, 41.5), (16.2, 41.9), (15.0, 42.0), (14.2, 42.5), (13.6, 43.6), (12.4, 44.2),
-    (12.3, 45.0), (12.4, 45.5), (13.6, 45.8), (13.6, 45.1), (14.3, 45.2), (15.0, 44.5),
-    (16.0, 43.5), (17.5, 43.0), (18.6, 42.4), (19.4, 41.8), (19.5, 41.0), (19.4, 40.3),
-    (20.0, 39.6), (20.7, 38.9), (21.1, 38.3), (21.5, 37.2), (22.2, 36.6), (23.0, 36.5),
-    (26, 37), (26, 60),
-]
-ISLANDS = [
-    [(12.4, 37.8), (12.7, 38.1), (13.4, 38.2), (14.0, 38.0), (15.55, 38.25), (15.3, 37.85),
-     (15.1, 37.5), (15.3, 37.05), (15.1, 36.7), (14.5, 36.75), (14.2, 37.05), (13.5, 37.25),
-     (13.0, 37.5)],                                                      # Sicily
-    [(8.4, 39.1), (8.4, 40.0), (8.2, 40.6), (8.3, 40.95), (9.2, 41.25), (9.6, 40.9),
-     (9.7, 40.3), (9.6, 39.3), (9.0, 39.1), (8.6, 38.9)],                # Sardinia
-    [(8.6, 41.4), (9.25, 41.4), (9.55, 42.1), (9.45, 42.7), (9.35, 43.0), (8.7, 42.6),
-     (8.6, 41.9)],                                                       # Corsica
-]
-# Only draw sea and land when the route sits inside the area sketched above.
-OUTLINE_AREA = (-5.0, 36.0, 25.0, 52.0)  # lon_min, lat_min, lon_max, lat_max
+# Country outlines from Natural Earth 1:50m (public domain), simplified by
+# tools/build_countries.py. Loaded once, on the first map drawn.
+COUNTRIES_FILE = Path(__file__).resolve().parent / "geo" / "countries.json"
+
+
+@lru_cache(maxsize=1)
+def countries():
+    try:
+        data = json.loads(COUNTRIES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    for c in data:
+        c["boxes"] = [(min(x for x, _ in r), min(y for _, y in r),
+                       max(x for x, _ in r), max(y for _, y in r)) for r in c["rings"]]
+    return data
+
+
+def _inside(lon, lat, ring):
+    """Ray casting point-in-polygon."""
+    hit = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / (yj - yi) + xi:
+            hit = not hit
+        j = i
+    return hit
+
+
+def country_at(lon, lat):
+    for c in countries():
+        for ring, (x0, y0, x1, y1) in zip(c["rings"], c["boxes"]):
+            if x0 <= lon <= x1 and y0 <= lat <= y1 and _inside(lon, lat, ring):
+                return c["code"]
+    return None
+
 
 WIDTH = 440
 PAD = 64           # px around the route, room for labels
@@ -89,23 +104,6 @@ def fill_positions(points):
     return True
 
 
-def _smooth_path(xy, closed=True):
-    """Catmull-Rom through the points as cubic Béziers: soft, hand-drawn look."""
-    n = len(xy)
-    if n < 3:
-        return ""
-    out = [f"M{xy[0][0]:.1f},{xy[0][1]:.1f}"]
-    rng = range(n) if closed else range(n - 1)
-    for i in rng:
-        p0 = xy[(i - 1) % n] if closed or i > 0 else xy[i]
-        p1, p2 = xy[i], xy[(i + 1) % n]
-        p3 = xy[(i + 2) % n] if closed or i + 2 < n else p2
-        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
-        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
-        out.append(f"C{c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}")
-    return " ".join(out) + (" Z" if closed else "")
-
-
 def _overlaps(a, b, gap=4):
     return not (a[2] + gap <= b[0] or b[2] + gap <= a[0] or a[3] + gap <= b[1] or b[3] + gap <= a[1])
 
@@ -153,12 +151,33 @@ def build_map(points, legs):
     for p in pts:
         p["x"], p["y"] = proj(p["lon"], p["lat"])
 
-    # coastline, only where we actually sketched one
-    a = OUTLINE_AREA
-    with_outline = all(a[0] <= p["lon"] <= a[2] and a[1] <= p["lat"] <= a[3] for p in pts)
-    land = []
-    if with_outline:
-        land = [_smooth_path([proj(*c) for c in shape]) for shape in [MAINLAND, *ISLANDS]]
+    # countries in view; the ones the route passes through are highlighted
+    win = (lon_lo - (off_x + 4) / (k * scale), lat_hi + (off_y + 4) / scale,
+           lon_lo + (WIDTH - off_x + 4) / (k * scale), lat_hi - (height - off_y + 4) / scale)
+    visited = {country_at(p["lon"], p["lat"]) for p in pts if not p.get("guessed")}
+    land, country_labels = [], []
+    for c in countries():
+        parts = []
+        for ring, (x0, y0, x1, y1) in zip(c["rings"], c["boxes"]):
+            if x1 < win[0] or x0 > win[2] or y1 < win[3] or y0 > win[1]:
+                continue
+            xy, last = [], None
+            for lon, lat in ring:
+                q = proj(lon, lat)
+                if last is None or abs(q[0] - last[0]) + abs(q[1] - last[1]) >= 1.5:
+                    xy.append(q)
+                    last = q
+            if len(xy) >= 3:
+                parts.append("M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in xy) + " Z")
+        if parts:
+            land.append({"d": " ".join(parts), "name": c["name"],
+                         "visited": c["code"] in visited})
+            lx, ly = proj(*c["label"])
+            wide = max(b[2] - b[0] for b in c["boxes"]) * k * scale
+            if wide >= len(c["name"]) * 5:  # no names on Monaco or San Marino
+                country_labels.append({"name": c["name"].upper(), "x": lx, "y": ly,
+                                       "rank": c["rank"], "country": c})
+    with_outline = bool(land)
 
     # route segments
     segments = []
@@ -223,7 +242,31 @@ def build_map(points, legs):
         d["bx"] = bx + w - d["bw"] if anchor == "end" else bx
         d["by"] = by + 23
 
+    # country names where they fit without covering stops or badges
+    shown_countries = []
+    def unproj(x, y):
+        return lon_lo + (x - off_x) / (k * scale), lat_hi - (y - off_y) / scale
+
+    for cl in sorted(country_labels, key=lambda c: c["rank"]):
+        w = len(cl["name"]) * 8.2
+        # the label point, else nearby spots that are still inside the country
+        for dx, dy in [(0, 0), (0, 40), (0, -40), (45, 0), (-45, 0), (0, 80), (0, -80),
+                       (40, 40), (-40, -40), (40, -40), (-40, 40)]:
+            x, y = cl["x"] + dx, cl["y"] + dy
+            box = (x - w / 2, y - 9, x + w / 2, y + 5)
+            inside = box[0] >= 6 and box[1] >= 6 and box[2] <= WIDTH - 6 and box[3] <= height - 6
+            if not inside or any(_overlaps(box, o) for o in boxes):
+                continue
+            lon, lat = unproj(x, y)
+            if dx or dy:
+                if not any(_inside(lon, lat, r) for r in cl["country"]["rings"]):
+                    continue
+            boxes.append(box)
+            shown_countries.append({"name": cl["name"], "x": x, "y": y})
+            break
+
     sources = {p.get("source") for p in pts if p.get("summary")}
     return {"width": WIDTH, "height": round(height), "land": land, "outline": with_outline,
+            "countries": shown_countries,
             "segments": segments, "dots": dots, "sources": sources,
             "bands": [(c, n) for _, c, n in TEMP_BANDS]}
