@@ -54,6 +54,8 @@ def country_at(lon, lat):
     return None
 
 
+RANK = {"via": 1, "home": 2, "stop": 3}
+
 WIDTH = 440
 PAD = 64           # px around the route, room for labels
 MIN_SPAN = 2.5     # degrees: don't zoom in further than this
@@ -116,7 +118,17 @@ def build_map(points, legs):
     legs:   one per gap between points: {"ferry": bool}.
     Returns a dict for templates/map.html, or None if nothing could be placed.
     """
-    pts = [dict(p) for p in points]
+    # pass-through places that couldn't be found are left out; their legs join up
+    pts, kept_legs, carry = [], [], False
+    for i, p in enumerate(points):
+        carry = carry or (bool(legs[i - 1]["ferry"]) if 0 < i <= len(legs) else False)
+        if p["kind"] == "via" and p.get("lat") is None:
+            continue
+        if pts:
+            kept_legs.append({"ferry": carry})
+        carry = False
+        pts.append(dict(p))
+    legs = kept_legs
     if not pts or not fill_positions(pts):
         return None
 
@@ -192,13 +204,18 @@ def build_map(points, legs):
         segments.append({"d": f"M{p['x']:.1f},{p['y']:.1f} Q{cx:.1f},{cy:.1f} {q['x']:.1f},{q['y']:.1f}",
                          "ferry": ferry, "guessed": p.get("guessed") or q.get("guessed")})
 
-    # one dot per place: home at the start and end of the trip is the same dot
+    # one dot per place: home at the start and end, or a port used both ways,
+    # is the same dot (a stop wins over a pass-through place there)
     dots, seen = [], {}
     for p in pts:
-        key = (round(p["x"]), round(p["y"]), p["kind"])
-        if p["kind"] == "home" and key in seen:
+        key = (round(p["x"] / 3), round(p["y"] / 3))
+        if key in seen:
+            other = seen[key]
+            if RANK.get(p["kind"], 0) > RANK.get(other["kind"], 0):
+                dots[dots.index(other)] = p
+                seen[key] = p
             continue
-        seen[key] = True
+        seen[key] = p
         dots.append(p)
 
     # labels: try right, left, above, below; take the first free spot

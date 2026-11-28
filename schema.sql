@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS item (
     nights         REAL,
     is_placeholder INTEGER NOT NULL DEFAULT 0,
     notes          TEXT    NOT NULL DEFAULT '',
-    weather_place  TEXT    NOT NULL DEFAULT ''  -- place name for the weather lookup (added in v2)
+    weather_place  TEXT    NOT NULL DEFAULT '', -- place name for the weather lookup (added in v2)
+    from_place     TEXT    NOT NULL DEFAULT '', -- legs: where it starts, for the map (v3)
+    to_place       TEXT    NOT NULL DEFAULT ''  -- legs: where it ends, for the map (v3)
 );
 CREATE INDEX IF NOT EXISTS item_trip ON item(trip_id, position);
 

@@ -6,12 +6,13 @@ document.querySelectorAll("form[data-confirm]").forEach((form) => {
   });
 });
 
-// Item form: nights only apply to stops.
+// Item form: nights only apply to stops, from/to only to legs.
 const itemForm = document.getElementById("item-form");
 if (itemForm) {
   const sync = () => {
     const kind = itemForm.querySelector("input[name=kind]:checked")?.value;
     itemForm.querySelectorAll(".stop-only").forEach((el) => (el.hidden = kind !== "stop"));
+    itemForm.querySelectorAll(".leg-only").forEach((el) => (el.hidden = kind !== "leg"));
   };
   itemForm.addEventListener("change", sync);
   sync();

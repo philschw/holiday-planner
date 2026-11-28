@@ -15,6 +15,17 @@
   <label class="stop-only">Place for the weather (optional)
     <input name="weather_place" value="{{ item.weather_place or '' }}" placeholder="e.g. Palermo, if the title isn't a town">
   </label>
+  <div class="cols leg-only">
+    <label>From (for the map)
+      <input name="from_place" value="{{ item.from_place or '' }}" placeholder="{{ leg_ends(item.title or '')[0] or 'e.g. Genoa' }}">
+    </label>
+    <label>To (for the map)
+      <input name="to_place" value="{{ item.to_place or '' }}" placeholder="{{ leg_ends(item.title or '')[1] or 'e.g. Palermo' }}">
+    </label>
+  </div>
+  <p class="leg-only muted small">Optional. Places the leg starts and ends, shown on the map even
+    if you don't stay there, like a ferry port. Left empty, they're read from the title
+    ("Genoa to Palermo"). Use "-" for none.</p>
   <label class="check"><input type="checkbox" name="is_placeholder" value="1" {{ 'checked' if item.is_placeholder and item.is_placeholder != '0' }}>
     Placeholder (rough guess, shown as estimate)</label>
   <label>Notes <textarea name="notes" rows="3">{{ item.notes or '' }}</textarea></label>

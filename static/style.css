@@ -30,6 +30,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -265,3 +266,6 @@ main.wide { max-width: 1040px; }
 .map-legend .chip { width: 14px; height: 10px; border-radius: 3px; margin-right: -4px; }
 .map-legend .bands { gap: 6px; }
 .map-legend .bands .chip:last-of-type { margin-right: 2px; }
+.trip-map .via .dot { fill: var(--map-route); stroke: var(--card); stroke-width: 2; }
+.trip-map .via .name { font-weight: 500; font-size: 13.5px; }
+.map-legend .via-pin { width: 9px; height: 9px; border-radius: 50%; background: #0f766e; }

@@ -27,7 +27,9 @@ guesses to be replaced with real prices.
 - **Map** (per trip): the route drawn over real country borders (Natural
   Earth, bundled in `geo/`, no map service needed) with a
   dot per stop, drive and ferry legs, and a temperature badge (typical or
-  forecast low–high for your dates) on each stop. Stops still marked TBD get
+  forecast low–high for your dates) on each stop. Where a leg starts and ends
+  is shown too, as a small "passing through" dot (e.g. the ferry port), taken
+  from the leg's From/To fields or its title ("Genoa to Palermo"). Stops still marked TBD get
   a guessed spot along the route. Home (start and end) comes from "Home" under
   Edit trip, or is guessed from the first leg ("Switzerland to Genoa").
   "Draw the map" looks up places and weather online and saves the result; the
