@@ -74,3 +74,20 @@ document.querySelectorAll("form[data-tick]").forEach((form) => {
     }
   });
 });
+
+// Packing category pickers: show the text box only for "New category…".
+document.querySelectorAll("[data-catpick]").forEach((pick) => {
+  const select = pick.querySelector("select");
+  const input = pick.querySelector("input");
+  const sync = () => {
+    const isNew = select.value === "__new__";
+    input.hidden = !isNew;
+    input.required = isNew;
+    if (!isNew) input.value = "";
+  };
+  select.addEventListener("change", () => {
+    sync();
+    if (select.value === "__new__") input.focus();
+  });
+  sync();
+});

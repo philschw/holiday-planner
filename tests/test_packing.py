@@ -283,3 +283,43 @@ def test_weather_place_on_stop(tmp_path):
     client.post("/trip/1/packing/weather")
     assert "Palermo" in [p["name"] for u, p in get.calls if u == weather.GEOCODE_URL]
     assert b"Palermo" in client.get(f"/item/{sicily}/edit").data
+
+
+def test_master_list_custom_category(tmp_path):
+    app = make_app(tmp_path)
+    client = app.test_client()
+    with app.app_context():
+        socks = planner.get_db().execute(
+            "SELECT id FROM packing_master WHERE name = 'Socks' AND audience = 'kids'").fetchone()[0]
+    client.post("/settings/packing", data={
+        f"name_{socks}": "Socks", f"cat_{socks}": "__new__", f"cat_{socks}_new": "  Kids  Bag ",
+        f"aud_{socks}": "kids", f"cond_{socks}": "always", f"perday_{socks}": "1",
+        "new_name": ["Snorkel", "Goggles"], "new_category": ["__new__", "beach"],
+        "new_category_new": ["Water fun", ""], "new_audience": ["kids", "kids"],
+        "new_condition": ["always", "always"], "new_per_day": ["0", "0"],
+    })
+    with app.app_context():
+        cats = dict(planner.get_db().execute("SELECT name, category FROM packing_master"
+                                             " WHERE audience = 'kids'").fetchall())
+    assert cats["Socks"] == "kids bag" and cats["Snorkel"] == "water fun" and cats["Goggles"] == "beach"
+    html = client.get("/settings/packing").data.decode()
+    assert "<option selected>kids bag</option>" in html  # new categories join the picker
+    assert html.index(">water fun<") > html.index(">other<")
+
+
+def test_trip_add_with_category(tmp_path):
+    app = make_app(tmp_path)
+    client = app.test_client()
+    set_start(client, date(2027, 7, 1))
+    client.post("/trip/1/packing/weather")
+    client.post("/trip/1/packing/add", data={"name": "Kite", "audience": "kids", "category": "beach"})
+    client.post("/trip/1/packing/add", data={"name": "Pasta maker", "audience": "everyone",
+                                             "category": "__new__", "category_new": "Kitchen"})
+    client.post("/trip/1/packing/add", data={"name": "Mystery", "audience": "everyone"})
+    rows = items(app)
+    assert by_name(rows, "Kite", "kids")["category"] == "beach"
+    assert by_name(rows, "Pasta maker", "everyone")["category"] == "kitchen"
+    assert by_name(rows, "Mystery", "everyone")["category"] == "other"
+    html = client.get("/trip/1/packing").data.decode()
+    assert '<li class="subhead">kitchen</li>' in html and ">kitchen</option>" in html
+    assert "New category…" in html

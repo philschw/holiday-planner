@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Packing · {{ trip.name }}{% endblock %}
+{% from "_packcat.html" import catpick %}
 {% block content %}
 <h1>Packing list</h1>
 <p class="muted small">{{ trip.name }} · {{ view.days }} days{% if plist.laundry %} · laundry every {{ plist.laundry_days }} days{% endif %}</p>
@@ -77,6 +78,7 @@
 
 <form method="post" action="{{ url_for('packing_add', trip_id=trip.id) }}" class="form add-row">
   <input name="name" placeholder="Add an item for this trip" required>
+  {{ catpick('category', pack_cats) }}
   <select name="audience">
     {% for key, label in AUDIENCES.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
   </select>
