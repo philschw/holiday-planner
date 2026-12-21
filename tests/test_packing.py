@@ -305,3 +305,21 @@ def test_master_list_custom_category(tmp_path):
     html = client.get("/settings/packing").data.decode()
     assert "<option selected>kids bag</option>" in html  # new categories join the picker
     assert html.index(">water fun<") > html.index(">other<")
+
+
+def test_trip_add_with_category(tmp_path):
+    app = make_app(tmp_path)
+    client = app.test_client()
+    set_start(client, date(2027, 7, 1))
+    client.post("/trip/1/packing/weather")
+    client.post("/trip/1/packing/add", data={"name": "Kite", "audience": "kids", "category": "beach"})
+    client.post("/trip/1/packing/add", data={"name": "Pasta maker", "audience": "everyone",
+                                             "category": "__new__", "category_new": "Kitchen"})
+    client.post("/trip/1/packing/add", data={"name": "Mystery", "audience": "everyone"})
+    rows = items(app)
+    assert by_name(rows, "Kite", "kids")["category"] == "beach"
+    assert by_name(rows, "Pasta maker", "everyone")["category"] == "kitchen"
+    assert by_name(rows, "Mystery", "everyone")["category"] == "other"
+    html = client.get("/trip/1/packing").data.decode()
+    assert '<li class="subhead">kitchen</li>' in html and ">kitchen</option>" in html
+    assert "New category…" in html

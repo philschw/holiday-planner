@@ -1096,7 +1096,7 @@ def create_app(test_config=None):
         sync_packing(trip, plist)  # picks up settings, nights and laundry changes
         get_db().commit()
         return render_template("packing.html", trip=trip, plist=plist, view=packing_view(trip, plist),
-                               describe=weather.describe)
+                               describe=weather.describe, pack_cats=pack_categories())
 
     @app.post("/trip/<int:trip_id>/packing/weather")
     def packing_weather(trip_id):
@@ -1141,7 +1141,8 @@ def create_app(test_config=None):
         if name:
             db = get_db()
             db.execute("INSERT INTO packing_item (trip_id, name, category, audience) VALUES (?, ?, ?, ?)",
-                       (trip_id, name, "other", audience if audience in AUDIENCES else "everyone"))
+                       (trip_id, name, form_pack_category("category"),
+                        audience if audience in AUDIENCES else "everyone"))
             db.commit()
         return redirect(url_for("packing", trip_id=trip_id) + f"#aud-{audience}")
 

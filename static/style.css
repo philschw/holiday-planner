@@ -201,16 +201,19 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 28px 0; }
 .cat.cond { color: var(--est); border-color: var(--est); }
 .pack li.subhead { display: block; border: 0; padding: 14px 0 2px; color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; }
 main.wide { max-width: 1040px; }
-.add-row { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; margin: 16px 0; }
+.add-row { display: grid; grid-template-columns: 2fr 1.5fr auto auto; gap: 6px; margin: 16px 0; align-items: start; }
 .add-row input, .add-row select { margin: 0 !important; }
-@media (max-width: 480px) { .add-row { grid-template-columns: 1fr 1fr; } .add-row input { grid-column: 1 / -1; } }
-.mrow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+@media (max-width: 480px) {
+  .add-row { grid-template-columns: 1fr auto; }
+  .add-row > input, .add-row .catpick { grid-column: 1 / -1; }
+}
+.mrow { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 6px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
 .mrow > input { grid-column: 1 / -1; }
 .mrow input, .mrow select { margin: 0 !important; }
 .mrow label.check { margin: 0; grid-column: 1 / -1; }
 .mrow.new input { border-style: dashed !important; }
-.catpick { display: flex; gap: 6px; min-width: 0; }
-.catpick select, .catpick input { flex: 1 1 0; min-width: 0; margin: 0 !important; }
+.catpick { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.catpick select, .catpick input { flex: 1 1 8em; min-width: 0; margin: 0 !important; }
 @media (min-width: 720px) {
   .mrow { grid-template-columns: 3fr 1.5fr 1.4fr .9fr 1.2fr 5.5em; align-items: center; }
   .mrow > input, .mrow label.check { grid-column: auto; }
