@@ -1,0 +1,10 @@
+{# Category picker: the existing categories, or "New category…" with a text box. #}
+{% macro catpick(name, cats, selected='other') %}
+  <span class="catpick" data-catpick>
+    <select name="{{ name }}" aria-label="Category">
+      {% for c in cats %}<option {{ 'selected' if c == selected }}>{{ c }}</option>{% endfor %}
+      <option value="__new__">New category…</option>
+    </select>
+    <input name="{{ name }}_new" placeholder="New category" aria-label="New category" maxlength="30">
+  </span>
+{% endmacro %}

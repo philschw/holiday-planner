@@ -1,10 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Packing settings{% endblock %}
 {% block main_class %}wide{% endblock %}
+{% from "_packcat.html" import catpick %}
 {% macro selects(prefix, m) %}
-  <select name="{{ prefix }}cat{{ m.sfx }}" aria-label="Category">
-    {% for c in PACK_CATEGORIES %}<option {{ 'selected' if m.category == c }}>{{ c }}</option>{% endfor %}
-  </select>
+  {{ catpick(prefix ~ 'cat' ~ m.sfx, pack_cats, m.category) }}
   <select name="{{ prefix }}aud{{ m.sfx }}" aria-label="Who">
     {% for key, label in AUDIENCES.items() %}<option value="{{ key }}" {{ 'selected' if m.audience == key }}>{{ label }}</option>{% endfor %}
   </select>
@@ -32,9 +31,7 @@
     {% endfor %}
     <div class="mrow new">
       <input name="new_name" placeholder="+ New item for {{ label|lower }}" aria-label="New item">
-      <select name="new_category" aria-label="Category">
-        {% for c in PACK_CATEGORIES %}<option {{ 'selected' if c == 'other' }}>{{ c }}</option>{% endfor %}
-      </select>
+      {{ catpick('new_category', pack_cats) }}
       <select name="new_audience" aria-label="Who">
         {% for k, l in AUDIENCES.items() %}<option value="{{ k }}" {{ 'selected' if k == key }}>{{ l }}</option>{% endfor %}
       </select>

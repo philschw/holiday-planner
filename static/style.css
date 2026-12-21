@@ -209,8 +209,10 @@ main.wide { max-width: 1040px; }
 .mrow input, .mrow select { margin: 0 !important; }
 .mrow label.check { margin: 0; grid-column: 1 / -1; }
 .mrow.new input { border-style: dashed !important; }
+.catpick { display: flex; gap: 6px; min-width: 0; }
+.catpick select, .catpick input { flex: 1 1 0; min-width: 0; margin: 0 !important; }
 @media (min-width: 720px) {
-  .mrow { grid-template-columns: 3fr 1.1fr 1.4fr .9fr 1.2fr 5.5em; align-items: center; }
+  .mrow { grid-template-columns: 3fr 1.5fr 1.4fr .9fr 1.2fr 5.5em; align-items: center; }
   .mrow > input, .mrow label.check { grid-column: auto; }
 }
 @media print {

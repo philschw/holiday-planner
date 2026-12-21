@@ -42,6 +42,7 @@ CURRENCIES = ["CHF", "EUR"]
 AUDIENCES = {"everyone": "Everyone (shared)", "adults": "Adults", "kids": "Kids"}
 PACK_CATEGORIES = ["documents", "clothes", "shoes", "toiletries", "health", "beach",
                    "tech", "car", "fun", "other"]
+NEW_CATEGORY = "__new__"  # picker value that means "use the text box"
 
 
 # ---------------------------------------------------------------- database
@@ -210,6 +211,30 @@ def fmt_nights(n):
 
 def form_text(name, default=""):
     return (request.form.get(name) or default).strip()
+
+
+def pack_category(value):
+    """Tidy a packing category name; anything goes, empty means 'other'."""
+    value = " ".join((value or "").split()).lower()[:30]
+    return value if value and value != NEW_CATEGORY else "other"
+
+
+def form_pack_category(name):
+    """Category from a picker: the select, or the text box next to it for a new one."""
+    new = request.form.get(f"{name}_new", "").strip()
+    return pack_category(new or request.form.get(name))
+
+
+def pack_categories():
+    """Built-in packing categories first, then any made up on the lists."""
+    used = {r[0] for r in get_db().execute(
+        "SELECT category FROM packing_master UNION SELECT category FROM packing_item")}
+    return PACK_CATEGORIES + sorted(used - set(PACK_CATEGORIES))
+
+
+def pack_cat_key(category):
+    order = {c: n for n, c in enumerate(PACK_CATEGORIES)}
+    return (order.get(category, len(order)), category)
 
 
 def form_category(name="category"):
@@ -555,8 +580,7 @@ def sync_packing(trip, plist):
 def packing_view(trip, plist):
     rows = [dict(r) for r in get_db().execute(
         "SELECT * FROM packing_item WHERE trip_id = ?", (trip["id"],))]
-    cat_order = {c: n for n, c in enumerate(PACK_CATEGORIES)}
-    rows.sort(key=lambda r: (cat_order.get(r["category"], 99), r["name"].lower()))
+    rows.sort(key=lambda r: (*pack_cat_key(r["category"]), r["name"].lower()))
     shown = [r for r in rows if not r["removed"]]
     groups = [(key, label, [r for r in shown if r["audience"] == key])
               for key, label in AUDIENCES.items()]
@@ -1157,7 +1181,7 @@ def create_app(test_config=None):
 
     def master_values(name, category, audience, condition, per_day):
         return (name.strip(),
-                category if category in PACK_CATEGORIES else "other",
+                pack_category(category),
                 audience if audience in AUDIENCES else "everyone",
                 condition if condition in weather.CONDITIONS else "always",
                 1 if per_day == "1" else 0)
@@ -1171,7 +1195,7 @@ def create_app(test_config=None):
                 mid = m["id"]
                 if f"name_{mid}" not in f:
                     continue
-                values = master_values(f.get(f"name_{mid}", ""), f.get(f"cat_{mid}"),
+                values = master_values(f.get(f"name_{mid}", ""), form_pack_category(f"cat_{mid}"),
                                        f.get(f"aud_{mid}"), f.get(f"cond_{mid}"), f.get(f"perday_{mid}"))
                 if f.get(f"del_{mid}") or not values[0]:
                     db.execute("DELETE FROM packing_master WHERE id = ?", (mid,))
@@ -1179,7 +1203,10 @@ def create_app(test_config=None):
                     db.execute("UPDATE packing_master SET name = ?, category = ?, audience = ?,"
                                " condition = ?, per_day = ? WHERE id = ?", (*values, mid))
             pos = (db.execute("SELECT COALESCE(MAX(position), 0) FROM packing_master").fetchone()[0])
-            for row in zip(f.getlist("new_name"), f.getlist("new_category"), f.getlist("new_audience"),
+            new_typed = f.getlist("new_category_new") or [""] * len(f.getlist("new_name"))
+            cats = [typed.strip() or picked
+                    for picked, typed in zip(f.getlist("new_category"), new_typed)]
+            for row in zip(f.getlist("new_name"), cats, f.getlist("new_audience"),
                            f.getlist("new_condition"), f.getlist("new_per_day")):
                 values = master_values(*row)
                 if values[0]:
@@ -1190,11 +1217,10 @@ def create_app(test_config=None):
             flash("Packing list saved. Trip lists pick up the changes when you open them.")
             return redirect(url_for("settings_packing"))
         masters = [dict(r) for r in db.execute("SELECT * FROM packing_master")]
-        cat_order = {c: n for n, c in enumerate(PACK_CATEGORIES)}
-        masters.sort(key=lambda r: (cat_order.get(r["category"], 99), r["position"], r["id"]))
+        masters.sort(key=lambda r: (*pack_cat_key(r["category"]), r["position"], r["id"]))
         groups = [(key, label, [m for m in masters if m["audience"] == key])
                   for key, label in AUDIENCES.items()]
-        return render_template("settings_packing.html", groups=groups)
+        return render_template("settings_packing.html", groups=groups, pack_cats=pack_categories())
 
     @app.post("/settings/packing/defaults")
     def settings_packing_defaults():

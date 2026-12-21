@@ -283,3 +283,25 @@ def test_weather_place_on_stop(tmp_path):
     client.post("/trip/1/packing/weather")
     assert "Palermo" in [p["name"] for u, p in get.calls if u == weather.GEOCODE_URL]
     assert b"Palermo" in client.get(f"/item/{sicily}/edit").data
+
+
+def test_master_list_custom_category(tmp_path):
+    app = make_app(tmp_path)
+    client = app.test_client()
+    with app.app_context():
+        socks = planner.get_db().execute(
+            "SELECT id FROM packing_master WHERE name = 'Socks' AND audience = 'kids'").fetchone()[0]
+    client.post("/settings/packing", data={
+        f"name_{socks}": "Socks", f"cat_{socks}": "__new__", f"cat_{socks}_new": "  Kids  Bag ",
+        f"aud_{socks}": "kids", f"cond_{socks}": "always", f"perday_{socks}": "1",
+        "new_name": ["Snorkel", "Goggles"], "new_category": ["__new__", "beach"],
+        "new_category_new": ["Water fun", ""], "new_audience": ["kids", "kids"],
+        "new_condition": ["always", "always"], "new_per_day": ["0", "0"],
+    })
+    with app.app_context():
+        cats = dict(planner.get_db().execute("SELECT name, category FROM packing_master"
+                                             " WHERE audience = 'kids'").fetchall())
+    assert cats["Socks"] == "kids bag" and cats["Snorkel"] == "water fun" and cats["Goggles"] == "beach"
+    html = client.get("/settings/packing").data.decode()
+    assert "<option selected>kids bag</option>" in html  # new categories join the picker
+    assert html.index(">water fun<") > html.index(">other<")
